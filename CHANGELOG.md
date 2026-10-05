@@ -1,0 +1,274 @@
+# Registro de desenvolvimento
+
+O que foi construído, por quê, e o que se aprendeu medindo. O `README.md`
+explica **como usar** o programa; este arquivo guarda **por que ele é assim** —
+as decisões que parecem estranhas de fora, os erros que custaram tempo, e os
+números que foram medidos e não devem ser re-derivados do zero.
+
+As datas são a última modificação de cada arquivo, não a data exata de cada
+mudança.
+
+---
+
+## 21/09/2026 — Registro de execução
+
+**`gt7/log.py` (novo).** Até aqui o programa não tinha nenhum registro:
+`import logging` aparecia zero vezes, a interface gráfica não tinha um único
+`print`, e de 68 blocos `except` havia 16 que terminavam em `pass`. Quando algo
+falhava numa sessão real, não sobrava rastro.
+
+O pior caso era `gt7_monitor.py:_tick`, que captura qualquer erro de `_update()`
+e escreve numa etiqueta reescrita 20 vezes por segundo. Um bug ali piscava e
+sumia.
+
+Três restrições moldaram o módulo:
+
+| Restrição | Solução |
+|---|---|
+| O laço de 60 Hz não pode pesar | nada é chamado por pacote; o caminho quente passa por `limitar()` — **0,5 µs** por chamada contra um orçamento de 16.667 µs |
+| Erro repetido não pode encher o disco | `limitar()` grava uma vez a cada 30 s e conta o resto; rotação em 1 MB × 6 arquivos (~6 MB, teto absoluto) |
+| Exceção não capturada tem de sobrar | três mecanismos distintos: `sys.excepthook`, `threading.excepthook` e `report_callback_exception` do Tk — nenhum cobre o outro |
+
+**Dois defeitos reais encontrados pelo próprio teste do log:**
+
+1. `definir_tipo()` zerava `packets_decoded` e `decode_errors` mas **não**
+   `packets_received` nem `packets_lost`. O resumo saía `480 recebidos, 180
+   decodificados, 0 erros` e a taxa de perda era medida contra um total de
+   outra janela. Corrigido zerando todos os contadores da janela, incluindo
+   `_last_packet_id`.
+2. O contador de repetições só era emitido junto da *próxima* gravação — que
+   pode nunca vir. Três erros de callback e três mil ficavam idênticos no
+   arquivo. `zerar_limites()` passou a descarregar o que estava pendente antes
+   de esquecer.
+
+**Quatro perdas silenciosas de dado do usuário fechadas.** Todas do mesmo tipo:
+a tela confirma, o disco não recebe, ninguém fica sabendo.
+
+- `session.atualizar_voltas` — rótulo de pneu e inclusão de volta
+- `session.atualizar_metadados` — pista, notas, categoria
+- `analysis._gravar_referencias` — a referência de G aprendida por carro-pista,
+  sem a qual a identificação automática de composto nunca aprendia nada
+- `tracks._gravar_conhecidas` — a assinatura da pista que o usuário confirmou
+
+Os `except ... : pass` que sobraram são legítimos: fechar socket no
+encerramento, `SIO_UDP_CONNRESET` indisponível, tema do Tk ausente, `pragma: no
+cover` de import.
+
+**Decisão de formato:** níveis renomeados para `INFO / AVISO / ERRO / GRAVE`,
+porque `%(levelname)-5.5s` truncava `WARNING` em `WARNI` — pior que não ter a
+coluna. `GT7_LOG` aceita os dois vocabulários.
+
+**Alcance:** rede (conexão, troca de tipo, buracos de 10+ pacotes, resumo ao
+desconectar), sessão (abertura, encerramento, falha ao gravar rótulo de pneu),
+pista (reconhecida ou não, com as medidas da decisão), estratégia (curva
+escolhida, R², se o combustível foi separável), IA (duração, tokens, código de
+saída) e toda exceção não tratada. Botão **Log** na barra inferior.
+
+---
+
+## 12/09/2026 — Estratégia de corrida
+
+**`gt7/estrategia.py` (novo, ~37 KB).** Dos tempos de treino, inferir a melhor
+estratégia de prova. Tráfego e tempo perdido em ultrapassagem ficaram
+explicitamente de fora — são inerentes à corrida, não ao carro.
+
+### O problema central: separar o pneu do tanque
+
+Dentro de um stint, a idade do pneu e o combustível a bordo são quase a mesma
+variável. **Medido: correlação de −0,99999.** Qualquer regressão que tente
+separar os dois com um stint só está dividindo ruído.
+
+A solução não foi matemática, foi de protocolo de treino: **o mesmo composto
+precisa rodar em dois stints com cargas de combustível bem diferentes.** O
+ajuste recusa separar quando `|r| ≥ 0,97` ou `n < 5` e diz isso em vez de
+devolver um número inventado. Daí vieram `diagnostico_treino()` e
+`plano_de_treino()`, que conferem a cobertura **antes de você sair da pista**.
+
+### Escolha da curva
+
+`FORMAS = ("constante", "linear", "quadratica", "joelho")`, decididas por
+**AICc** — não por R², que sempre premia o modelo mais complexo.
+
+### Erros encontrados e corrigidos
+
+| Erro | Sintoma | Correção |
+|---|---|---|
+| Truncamento na enumeração | teto global de 4.000 combinações devolvia só "tudo Soft" | teto **por combinação**, não global |
+| `prob_melhor` comparava vetores ordenados | 0% ou 100% em vez de 49% | comparação pareada sem ordenar |
+| Monte Carlo tratava o ajuste como exato | incerteza total pequena demais; estratégias indistinguíveis pareciam separadas | sorteio dos coeficientes via Cholesky, **uma vez por corrida**, não por volta |
+| σ usava `n−1` | subestimava resíduo de regressão | `n−2` |
+| Combustível lido como 0 | `len(f) > 2` falhava com dados de teste de 2 amostras | `>= 2` |
+| Extrapolação quadrática | volta de 18 s na volta 25 | `_termos_extrapolados()` estende **linearmente** além do treino |
+| Tangente descendente | 102,8 s previstos contra 115,4 s reais | piso no valor de borda: pneu não melhora com idade |
+| Parábola vencia AICc com 10 pontos ruidosos | curva errada escolhida | guarda de **3 pontos por parâmetro** |
+
+### Números medidos
+
+Incerteza do estimador de degradação por número de voltas de treino:
+
+| Voltas de treino | Incerteza |
+|---|---|
+| 3 | ±0,44 s/volta |
+| 5 | ±0,19 s/volta |
+| 8 | ±0,09 s/volta |
+| 12 | ±0,06 s/volta |
+| 20 | ±0,02 s/volta |
+
+**5 voltas de treino produzem a estratégia ERRADA; 15 produzem a certa.** Esse
+é o achado prático mais importante do módulo.
+
+Consumo medido: 3,717 L/volta, σ = 0,076.
+
+---
+
+## 12/09/2026 — Compostos, stints e tipo de pacote
+
+**Campo de pneu por sessão removido.** Uma sessão tem vários stints com pneus
+diferentes; um campo único na aba "Sessão" era mentira. Substituído por rótulo
+**por stint**.
+
+**`segmentar_stints()`** usa três sinais para achar as fronteiras: queda de
+temperatura ≥ 12 °C, número de volta decrescendo, e box detectado. Detalhe que
+custou um bug: usa **todas** as voltas para achar as fronteiras, mas só as
+completas para medir — senão uma volta parcial no meio desloca tudo. Devolve
+`posicoes`/`ids`/`numeros`, e os rótulos são aplicados **por posição**, não por
+número de volta, porque o número reinicia.
+
+**Identificação automática de composto** (`identificar_composto`,
+`aprender_aderencia`, `estimar_composto`): o programa aprende a referência de
+força G de cada pneu a partir da primeira identificação carro-pista confirmada.
+
+**Tipo de pacote forçável.** Havia um bug relatado pelo usuário: uma vez travado
+no pacote B, o seletor não surtia efeito. Causa: `detected_type` sobrescrevia a
+escolha manual e prendia o programa no primeiro formato que respondeu. Forçar um
+tipo agora desliga o rodízio automático, inclusive o `detected_type`.
+
+---
+
+## 10/09/2026 — Análises de telemetria
+
+Quatro análises novas, calibradas pelo que os softwares profissionais de
+telemetria fazem:
+
+- **Diagrama G-G** (círculo de atrito): dispersão de eixos iguais, anéis de
+  0,5 G, pontos coloridos por velocidade.
+- **Balanço direcional** (sub/sobre-esterço) a partir de `a_lat = V·ψ̇`. Média
+  móvel de 15 amostras (0,25 s) — justificada: a relação é de regime
+  permanente, e sem o filtro o gráfico ficava afogado em transientes de ±28 °/s.
+- **Uso do motor**: histograma de RPM. Corrigido para começar no **mínimo
+  observado** — antes 6 de 12 faixas saíam vazias.
+- **Micro-setores** com fronteiras compartilhadas. Primeira versão somava
+  −5,783 s contra −0,272 s reais; com fronteiras fracionárias compartilhadas o
+  erro caiu para **0,005 s**.
+
+**Voltas incompletas.** Detectadas por cobertura (`cobertura_ms`, `buraco_ms`,
+`dados_incompletos`) e marcadas com a flag `incompleta`. O gatilho foi uma volta
+1 a que faltavam 6,1 s e 238 m, e uma volta com `tempo_ms = -1` aparecendo no
+relatório.
+
+**Desempenho.** `reamostrar()` fazia 1,87 milhão de chamadas a `len()`.
+Reescrito com plano de interpolação compartilhado e comprimentos içados para
+fora do laço.
+
+---
+
+## 09/09/2026 — Simulador com pistas reais
+
+**`gt7/trackgen.py` (novo).** O usuário não pode ligar o PS5 a cada iteração,
+então o simulador precisava ser um substituto de verdade: 16 parâmetros de linha
+de comando e traçados reais.
+
+Três fontes de traçado: sessão gravada (`de_sessao`), catálogo de 122 circuitos
+(`do_catalogo`) e sintético.
+
+**Bug do catálogo:** a primeira geração produzia Suzuka com 41 curvas e reta
+máxima de 85 m. Causa: um raio que ondula nunca forma uma reta. Refeito por
+**perfil de curvatura** com correção de fechamento.
+
+**Sinais invertidos.** `sway` saía +0,93 contra −0,94 do jogo real → negado.
+Depois a correção foi aplicada duas vezes e `angular_velocity_y` chegou a +31
+°/s → revertido para `a_lat` positivo. Convenção final:
+`put("sway", -carro.a_lat)` e `angular_velocity_y` positivo.
+
+**Variabilidade por Monte Carlo:** consistência, erros, degradação, saídas de
+pista e tempo de box sorteados com peso, para que duas execuções não sejam
+idênticas.
+
+---
+
+## 09/09/2026 — Análise por IA
+
+**`gt7/ai.py`.** Dois caminhos, que cobram de formas diferentes:
+
+- `ASSINATURA`: `claude -p` headless, consome a cota da assinatura — **sem
+  cobrança avulsa**. Modelo `claude-sonnet-4-6`.
+- `API`: SDK `anthropic`, cobrado por token. Modelo `claude-opus-5`.
+
+**Automatizar a janela do app desktop foi descartado**: os termos de uso proíbem
+acesso automatizado ao app, e o modo headless dá exatamente o mesmo resultado
+pelo caminho suportado.
+
+### Três armadilhas do Windows, em sequência
+
+1. **35.000 tokens de sobrecarga por chamada.** O CLI carregava ferramentas,
+   MCP, `CLAUDE.md`, skills e hooks. `--tools "" --strict-mcp-config
+   --setting-sources ""` derrubou para **218 tokens**.
+2. **10.150 tokens de raciocínio, 197 s de latência.** `MAX_THINKING_TOKENS=0`
+   → **23 s**. No modo profundo volta a `31999`.
+3. **Deadlock de pipe.** 4 KB passavam em 4 s; 10,6 KB nunca retornavam — o
+   wrapper `.CMD` do Windows tem buffer de ~4 KB. Tentativa de passar por
+   `argv` esbarrou no teto de 8.191 caracteres do `cmd.exe`. Solução final:
+   **arquivos** para stdin, stdout e stderr, com `Popen`/`wait`/`kill`.
+
+Timeouts: 420 s rápido, 900 s profundo. Quando a cota acaba o CLI **não devolve
+erro** — fica esperando a renovação em silêncio, o que daqui é indistinguível de
+lentidão. A mensagem de timeout cita as duas possibilidades.
+
+`CREATE_NO_WINDOW` no Windows, senão pisca um console preto sobre a janela.
+
+---
+
+## 05–08/09/2026 — Base
+
+- **`protocol.py`**: layout binário declarativo, Salsa20, parsing, campos
+  derivados. Pacotes `~` e `C` **não são enviados em replay** — só A e B.
+- **`salsa20.py`**: implementação pura em Python, sem dependências.
+- **`client.py`**: thread UDP. Heartbeat a cada 100 pacotes ou 2 s; o heartbeat
+  é quem escolhe o formato. `SIO_UDP_CONNRESET` desligado no Windows, senão o
+  socket cai com WinError 10054 quando o console responde ICMP.
+- **`session.py`**: uma sessão = um arquivo SQLite. Migração por `ALTER TABLE`,
+  para que arquivos de versões antigas continuem abrindo.
+- **`tkcharts.py`**: gráficos em Canvas do tkinter, sem dependência externa.
+- **`report.py`**: relatório HTML com SVG inline.
+
+---
+
+## Números estabelecidos
+
+Reunidos aqui porque custaram medição e não devem ser re-derivados:
+
+| Medida | Valor |
+|---|---|
+| Correlação idade do pneu × combustível, dentro de um stint | **−0,99999** |
+| Ruído de força G volta a volta | σ = 0,063 – 0,188 G |
+| Consumo de combustível | 3,717 L/volta, σ = 0,076 |
+| Voltas de treino para a estratégia certa | **15** (5 dão a errada) |
+| Erro dos micro-setores após a correção | 0,005 s |
+| Sobrecarga do `claude -p` sem as flags de isolamento | 35.000 tokens → 218 |
+| Custo de `log.limitar()` no laço de 60 Hz | 0,5 µs (orçamento: 16.667 µs) |
+
+## Paleta de gráficos
+
+Validada para daltonismo: `#3987e5` · `#d95926` · `#199e70` · `#c98500`.
+
+---
+
+## Armadilhas do ambiente
+
+- `pkill` não existe no Git Bash do Windows (sai com 127). Simuladores antigos
+  sobreviveram e poluíram uma medição inteira. Use
+  `taskkill //F //IM python.exe`.
+- `Set-Content`/`Add-Content` do PowerShell gravam em ANSI por padrão — passe
+  `-Encoding utf8` ou o acento vira lixo.
+- O `\n` dentro de heredoc atravessando Bash → Python → arquivo pode colapsar em
+  quebra de linha real e quebrar o literal de string no destino.

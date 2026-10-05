@@ -1,0 +1,637 @@
+"""Gravação de sessões e detecção de voltas.
+
+Uma *sessão* é um bloco de pilotagem que você abre e fecha. Dentro dela o
+programa parte a telemetria em voltas automaticamente (pelo campo `lap_count`)
+e deixa você escolher, volta a volta, quais entram no relatório — para excluir
+a volta de saída, a de entrada nos boxes ou uma volta em que você errou.
+
+Os dados ficam em um arquivo SQLite por sessão, em `sessoes/`.
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+import sqlite3
+import threading
+import time
+from datetime import datetime
+from typing import Any, Dict, List, Optional
+
+from . import log
+
+_reg = log.obter("sessao")
+
+SESSION_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                           "sessoes")
+
+# Canais gravados por amostra. Ordem fixa: é a ordem das colunas no SQLite.
+CHANNELS: List[tuple] = [
+    ("t_ms", "INTEGER"),          # tempo dentro da volta
+    ("dist_m", "REAL"),           # distância percorrida na volta
+    ("packet_id", "INTEGER"),
+    ("pos_x", "REAL"), ("pos_y", "REAL"), ("pos_z", "REAL"),
+    ("speed_kmh", "REAL"),
+    ("rpm", "REAL"),
+    ("gear", "INTEGER"),
+    ("throttle", "REAL"),         # 0-100
+    ("brake", "REAL"),            # 0-100
+    ("clutch", "REAL"),
+    ("steer", "REAL"),            # rotação do volante (rad)
+    ("yaw", "REAL"),
+    ("ang_vel_y", "REAL"),
+    ("sway", "REAL"), ("heave", "REAL"), ("surge", "REAL"),
+    ("boost_kpa", "REAL"),
+    ("fuel", "REAL"),
+    ("ride_height_mm", "REAL"),
+    ("water_temp", "REAL"), ("oil_temp", "REAL"), ("oil_pressure", "REAL"),
+    ("tyre_temp_fl", "REAL"), ("tyre_temp_fr", "REAL"),
+    ("tyre_temp_rl", "REAL"), ("tyre_temp_rr", "REAL"),
+    ("slip_fl", "REAL"), ("slip_fr", "REAL"),
+    ("slip_rl", "REAL"), ("slip_rr", "REAL"),
+    ("susp_fl", "REAL"), ("susp_fr", "REAL"),
+    ("susp_rl", "REAL"), ("susp_rr", "REAL"),
+    ("surface", "TEXT"),          # 4 letras, uma por pneu (T/C/D)
+    ("off_track", "INTEGER"),     # 1 quando 2+ rodas fora do asfalto
+]
+CHANNEL_NAMES = [c[0] for c in CHANNELS]
+# Busca por nome vira dicionário: `.index()` numa lista de 39 itens era varredura
+# linear, e isso roda centenas de milhares de vezes ao montar um relatório.
+CHANNEL_IDX = {nome: i for i, nome in enumerate(CHANNEL_NAMES)}
+
+# Marcações que você pode pôr numa volta para o relatório tratá-la direito.
+FLAGS_VOLTA = {
+    "box": "parada nos boxes",
+    "batida": "batida",
+    "saida": "saída de pista",
+    "erro_freio": "erro de frenagem",
+    "trafego": "tráfego",
+    "referencia": "volta de referência",
+    "outro": "outro problema",
+    "incompleta": "gravação incompleta",
+}
+
+
+def _amostra(d: Dict[str, Any], t_ms: int, dist_m: float) -> tuple:
+    """Extrai de um pacote decodificado só os canais que a sessão guarda."""
+    surf = d.get("surface_type_str", "")
+    fora = sum(1 for c in surf if c == "D")
+    return (
+        t_ms, dist_m, d["packet_id"],
+        d["position_x"], d["position_y"], d["position_z"],
+        d["speed_kmh"], d["engine_rpm"], d["current_gear"],
+        d["throttle_pct"], d["brake_pct"], d["clutch"],
+        d.get("wheel_rotation", 0.0), d["rotation_yaw"], d["angular_velocity_y"],
+        d.get("sway", 0.0), d.get("heave", 0.0), d.get("surge", 0.0),
+        d["boost_kpa"], d["fuel_level"], d["ride_height_mm"],
+        d["water_temp"], d["oil_temp"], d["oil_pressure"],
+        d["tyre_temp_fl"], d["tyre_temp_fr"], d["tyre_temp_rl"], d["tyre_temp_rr"],
+        d["slip_ratio_fl"], d["slip_ratio_fr"], d["slip_ratio_rl"], d["slip_ratio_rr"],
+        d["susp_height_fl"], d["susp_height_fr"], d["susp_height_rl"], d["susp_height_rr"],
+        surf, 1 if fora >= 2 else 0,
+    )
+
+
+class Lap:
+    """Uma volta: metadados + amostras (lista de tuplas na ordem de CHANNELS)."""
+
+    def __init__(self, numero: int, parcial: bool = False):
+        self.numero = numero
+        self.tempo_ms: int = -1
+        self.incluida: bool = True
+        self.parcial = parcial      # começou/terminou no meio (out lap, in lap)
+        self.amostras: List[tuple] = []
+        self.id: Optional[int] = None
+        self.flags: List[str] = []  # ver FLAGS_VOLTA
+        self.nota: str = ""
+        self.pneu: str = ""         # composto deste stint, informado por você
+
+    def rotulo_flags(self) -> str:
+        return ", ".join(FLAGS_VOLTA.get(f, f) for f in self.flags)
+
+    # ---- atalhos de leitura -------------------------------------------
+    def canal(self, nome: str) -> List[float]:
+        i = CHANNEL_IDX[nome]
+        return [a[i] for a in self.amostras]
+
+    @property
+    def distancia_m(self) -> float:
+        return self.amostras[-1][1] if self.amostras else 0.0
+
+    @property
+    def duracao_ms(self) -> int:
+        if self.tempo_ms > 0:
+            return self.tempo_ms
+        return self.amostras[-1][0] if self.amostras else 0
+
+    @property
+    def cobertura_ms(self) -> int:
+        """Quanto de tempo as amostras realmente cobrem."""
+        if len(self.amostras) < 2:
+            return 0
+        return int(self.amostras[-1][0] - self.amostras[0][0])
+
+    @property
+    def buraco_ms(self) -> int:
+        """Tempo declarado menos tempo gravado.
+
+        A ~130 ms é só o intervalo entre a última amostra e a linha, a 60 Hz.
+        Alguns segundos significa que a gravação começou (ou terminou) no meio
+        da volta — típico da volta de saída, quando você aperta gravar com o
+        carro já andando. Analisar essa volta por distância compara pedaços
+        diferentes de pista, então ela precisa aparecer marcada.
+        """
+        if self.tempo_ms <= 0 or len(self.amostras) < 2:
+            return 0
+        return int(self.tempo_ms - self.cobertura_ms)
+
+    @property
+    def dados_incompletos(self) -> bool:
+        return self.buraco_ms > 1000
+
+    @property
+    def saiu_da_pista(self) -> int:
+        i = CHANNEL_IDX["off_track"]
+        return sum(1 for a in self.amostras if a[i])
+
+    def tempo_str(self) -> str:
+        ms = self.duracao_ms
+        if ms <= 0:
+            return "--:--.---"
+        m, resto = divmod(int(ms), 60000)
+        s, mil = divmod(resto, 1000)
+        return "%d:%02d.%03d" % (m, s, mil)
+
+
+class Session:
+    """Uma sessão de pilotagem: metadados + voltas."""
+
+    def __init__(self, pista: str = "", pneu: str = "", notas: str = ""):
+        self.criada_em = datetime.now()
+        self.pista = pista
+        self.pneu = pneu
+        self.notas = notas
+        self.car_code: int = -1
+        self.car_name: str = ""
+        self.car_category: str = ""        # Gr.3, Gr.X... (vem no pacote C)
+        self.packet_type: str = ""
+        self.pista_auto: str = ""          # palpite do reconhecimento automático
+        self.pista_confianca: float = 0.0
+        self.encerrada_em: Optional[datetime] = None
+        self.voltas: List[Lap] = []
+        self.caminho: Optional[str] = None
+
+    @property
+    def duracao_total_ms(self) -> int:
+        """Tempo de relógio da sessão, do abrir ao fechar."""
+        if self.encerrada_em:
+            return max(0, int((self.encerrada_em - self.criada_em)
+                              .total_seconds() * 1000))
+        if self.voltas:
+            # arquivo gravado antes de existir a marca de encerramento
+            return sum(v.duracao_ms for v in self.voltas if v.duracao_ms > 0)
+        return max(0, int((datetime.now() - self.criada_em).total_seconds() * 1000))
+
+    @property
+    def tempo_total_voltas_ms(self) -> int:
+        """Soma dos tempos das voltas que entram no relatório."""
+        return sum(v.duracao_ms for v in self.voltas_incluidas if v.duracao_ms > 0)
+
+    @property
+    def voltas_incluidas(self) -> List[Lap]:
+        return [v for v in self.voltas if v.incluida and not v.parcial and v.amostras]
+
+    @property
+    def melhor_volta(self) -> Optional[Lap]:
+        val = [v for v in self.voltas_incluidas if v.duracao_ms > 0]
+        return min(val, key=lambda v: v.duracao_ms) if val else None
+
+    def nome_padrao(self) -> str:
+        base = self.pista or "sessao"
+        return "%s_%s" % (base.replace(" ", "_").lower(),
+                          self.criada_em.strftime("%Y%m%d_%H%M%S"))
+
+
+# ---------------------------------------------------------------------------
+# Gravador ao vivo
+# ---------------------------------------------------------------------------
+class SessionRecorder:
+    """Consome pacotes decodificados e monta as voltas.
+
+    Ligue em `GT7Client(on_packet=...)`. Enquanto `ativo` for False os pacotes
+    são ignorados, então abrir e fechar a sessão é só chamar iniciar()/encerrar().
+    """
+
+    def __init__(self, pista: str = "", pneu: str = "", notas: str = "",
+                 modo: str = "sessao"):
+        self.sessao = Session(pista, pneu, notas)
+        self.modo = modo            # "sessao" ou "volta_unica"
+        self.concluido = False      # vira True quando o modo volta_unica fecha
+        self.ativo = False
+        self._lock = threading.Lock()
+        self._volta_atual: Optional[Lap] = None
+        self._ultimo_lap_count: Optional[int] = None
+        self._ultimo_packet_id: Optional[int] = None
+        self._dist = 0.0
+        self._t0_ms = 0
+        self.pacotes_ignorados = 0
+
+    # ---- ciclo de vida -------------------------------------------------
+    def iniciar(self) -> None:
+        with self._lock:
+            self.ativo = True
+            self.concluido = False
+            self._volta_atual = None
+            self._ultimo_lap_count = None
+            self._ultimo_packet_id = None
+            self._dist = 0.0
+            self.sessao.criada_em = datetime.now()
+
+    def encerrar(self) -> Session:
+        """Fecha a sessão; a volta em andamento entra como parcial."""
+        with self._lock:
+            self.ativo = False
+            self.sessao.encerrada_em = datetime.now()
+            # descarta o fiapo de volta que sobra ao fechar a sessão
+            if self._volta_atual and len(self._volta_atual.amostras) > 60:
+                self._volta_atual.parcial = True
+                self.sessao.voltas.append(self._volta_atual)
+            self._volta_atual = None
+        marcar_parciais(self.sessao)
+        marcar_incompletas(self.sessao)
+        return self.sessao
+
+    # ---- alimentação ---------------------------------------------------
+    def alimentar(self, d: Dict[str, Any]) -> None:
+        """Callback do GT7Client. Roda na thread de rede: mantenha barato."""
+        if not self.ativo:
+            return
+        flags = d.get("flags_decoded", {})
+        if not flags.get("car_on_track") or flags.get("paused") or flags.get("loading"):
+            self.pacotes_ignorados += 1
+            return
+
+        with self._lock:
+            if not self.sessao.car_name:
+                self.sessao.car_code = d["car_code"]
+                self.sessao.car_name = d.get("car_name", "")
+                self.sessao.car_category = d.get("car_category_str", "")
+                self.sessao.packet_type = d["packet_type"]
+
+            lap = d["lap_count"]
+            pid = d["packet_id"]
+
+            # primeira amostra da sessão
+            if self._ultimo_lap_count is None:
+                self._ultimo_lap_count = lap
+                self._volta_atual = Lap(lap, parcial=True)  # não vimos o início
+                self._dist = 0.0
+                self._ultimo_packet_id = pid
+                self._t0_ms = self._tempo_ms(d)
+
+            # virada de volta
+            elif lap != self._ultimo_lap_count:
+                if self._volta_atual is not None and self._volta_atual.amostras:
+                    # o tempo oficial da volta que acabou vem em last_lap_ms
+                    if d["last_lap_ms"] > 0:
+                        self._volta_atual.tempo_ms = d["last_lap_ms"]
+                    self.sessao.voltas.append(self._volta_atual)
+                self._ultimo_lap_count = lap
+                self._volta_atual = Lap(lap)
+                self._dist = 0.0
+                self._t0_ms = self._tempo_ms(d)
+                # no modo "uma volta só", para assim que a primeira volta
+                # inteira (não parcial) fecha
+                if self.modo == "volta_unica" and any(
+                        not x.parcial for x in self.sessao.voltas):
+                    self.ativo = False
+                    self.concluido = True
+                    self._volta_atual = None
+                    return
+
+            # integra distância
+            if self._ultimo_packet_id is not None:
+                dp = pid - self._ultimo_packet_id
+                if 0 < dp < 120:                      # ignora saltos absurdos
+                    self._dist += d["speed_mps"] * (dp / 60.0)
+            self._ultimo_packet_id = pid
+
+            if self._volta_atual is not None:
+                t = self._tempo_ms(d) - self._t0_ms
+                if t < 0:
+                    t = self._volta_atual.amostras[-1][0] if self._volta_atual.amostras else 0
+                self._volta_atual.amostras.append(_amostra(d, t, self._dist))
+
+    @staticmethod
+    def _tempo_ms(d: Dict[str, Any]) -> int:
+        """Relógio da volta, derivado do `packet_id`.
+
+        O `current_lap_ms` do pacote C parecia o caminho óbvio, mas em sessão
+        real ele passa a reportar 0 depois das primeiras voltas — e nem existe
+        nos pacotes A e B (os únicos disponíveis em replay). O `packet_id`
+        incrementa sempre, a 60 Hz, em todos os formatos.
+        """
+        return int(round(d["packet_id"] * 1000.0 / 60.0))
+
+    # ---- estado para a UI ----------------------------------------------
+    def resumo(self) -> Dict[str, Any]:
+        with self._lock:
+            atual = self._volta_atual
+            return {
+                "ativo": self.ativo,
+                "modo": self.modo,
+                "concluido": self.concluido,
+                "voltas": len(self.sessao.voltas),
+                "volta_atual": atual.numero if atual else None,
+                "amostras_atual": len(atual.amostras) if atual else 0,
+                "dist_atual": self._dist,
+                "car_name": self.sessao.car_name,
+            }
+
+
+# ---------------------------------------------------------------------------
+# Persistência
+# ---------------------------------------------------------------------------
+def salvar(sessao: Session, caminho: Optional[str] = None) -> str:
+    os.makedirs(SESSION_DIR, exist_ok=True)
+    if caminho is None:
+        caminho = os.path.join(SESSION_DIR, sessao.nome_padrao() + ".db")
+    if os.path.exists(caminho):
+        os.remove(caminho)
+
+    con = sqlite3.connect(caminho)
+    cur = con.cursor()
+    cur.execute("""CREATE TABLE sessao (
+        criada_em TEXT, pista TEXT, pneu TEXT, notas TEXT,
+        car_code INTEGER, car_name TEXT, packet_type TEXT,
+        car_category TEXT, pista_auto TEXT, pista_confianca REAL,
+        encerrada_em TEXT)""")
+    cur.execute("""CREATE TABLE volta (
+        id INTEGER PRIMARY KEY, numero INTEGER, tempo_ms INTEGER,
+        incluida INTEGER, parcial INTEGER, flags TEXT, nota TEXT,
+        pneu TEXT)""")
+    cols = ", ".join("%s %s" % (n, t) for n, t in CHANNELS)
+    cur.execute("CREATE TABLE amostra (volta_id INTEGER, %s)" % cols)
+
+    cur.execute("INSERT INTO sessao VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                (sessao.criada_em.isoformat(), sessao.pista, sessao.pneu,
+                 sessao.notas, sessao.car_code, sessao.car_name,
+                 sessao.packet_type, sessao.car_category, sessao.pista_auto,
+                 sessao.pista_confianca,
+                 sessao.encerrada_em.isoformat() if sessao.encerrada_em else None))
+
+    marcadores = ",".join("?" * (len(CHANNELS) + 1))
+    for v in sessao.voltas:
+        cur.execute("INSERT INTO volta (numero, tempo_ms, incluida, parcial, "
+                    "flags, nota, pneu) VALUES (?,?,?,?,?,?,?)",
+                    (v.numero, v.tempo_ms, int(v.incluida), int(v.parcial),
+                     ",".join(v.flags), v.nota, v.pneu or ""))
+        vid = cur.lastrowid
+        v.id = vid
+        cur.executemany("INSERT INTO amostra VALUES (%s)" % marcadores,
+                        [(vid,) + a for a in v.amostras])
+    cur.execute("CREATE INDEX idx_amostra_volta ON amostra(volta_id)")
+    con.commit()
+    con.close()
+    sessao.caminho = caminho
+    amostras = sum(len(v.amostras) for v in sessao.voltas)
+    _reg.info("sessao gravada: %s | %d voltas, %d amostras, %.1f MB",
+              os.path.basename(caminho), len(sessao.voltas), amostras,
+              os.path.getsize(caminho) / 1e6)
+    return caminho
+
+
+def carregar(caminho: str) -> Session:
+    con = sqlite3.connect(caminho)
+    cur = con.cursor()
+    cur.execute("SELECT * FROM sessao")
+    # lê por nome de coluna: arquivos gravados por versões antigas continuam abrindo
+    nomes = [d[0] for d in cur.description]
+    linha = dict(zip(nomes, cur.fetchone()))
+    s = Session(linha.get("pista", ""), linha.get("pneu", ""),
+                linha.get("notas", ""))
+    s.criada_em = datetime.fromisoformat(linha["criada_em"])
+    s.car_code = linha.get("car_code", -1)
+    s.car_name = linha.get("car_name", "")
+    s.packet_type = linha.get("packet_type", "")
+    s.car_category = linha.get("car_category") or ""
+    s.pista_auto = linha.get("pista_auto") or ""
+    s.pista_confianca = linha.get("pista_confianca") or 0.0
+    if linha.get("encerrada_em"):
+        s.encerrada_em = datetime.fromisoformat(linha["encerrada_em"])
+    s.caminho = caminho
+
+    campos = ", ".join(CHANNEL_NAMES)
+    # materializa antes: reusar o mesmo cursor dentro do laço zera a consulta
+    colunas_volta = [d[1] for d in cur.execute("PRAGMA table_info(volta)")]
+    tem_flags = "flags" in colunas_volta
+    tem_pneu = "pneu" in colunas_volta
+    campos_volta = "id, numero, tempo_ms, incluida, parcial"
+    if tem_flags:
+        campos_volta += ", flags, nota"
+    if tem_pneu:
+        campos_volta += ", pneu"
+    voltas_db = cur.execute(
+        "SELECT %s FROM volta ORDER BY id" % campos_volta).fetchall()
+    for linha_v in voltas_db:
+        vid, numero, tempo_ms, incluida, parcial = linha_v[:5]
+        v = Lap(numero, parcial=bool(parcial))
+        v.id, v.tempo_ms, v.incluida = vid, tempo_ms, bool(incluida)
+        if tem_flags:
+            v.flags = [f for f in (linha_v[5] or "").split(",") if f]
+            v.nota = linha_v[6] or ""
+        if tem_pneu:
+            v.pneu = linha_v[7 if tem_flags else 5] or ""
+        v.amostras = list(cur.execute(
+            "SELECT %s FROM amostra WHERE volta_id=? ORDER BY rowid" % campos, (vid,)))
+        s.voltas.append(v)
+    con.close()
+    _consertar_tempos(s)
+    marcar_parciais(s)
+    marcar_incompletas(s)
+    return s
+
+
+def atualizar_inclusao(caminho: str, inclusoes: Dict[int, bool]) -> None:
+    """Grava de volta quais voltas entram no relatório (id -> incluída)."""
+    con = sqlite3.connect(caminho)
+    con.executemany("UPDATE volta SET incluida=? WHERE id=?",
+                    [(int(v), k) for k, v in inclusoes.items()])
+    con.commit()
+    con.close()
+
+
+def _consertar_tempos(sessao: "Session") -> int:
+    """Recalcula t_ms pelo packet_id nas voltas gravadas com relógio parado.
+
+    Sessões gravadas antes desta correção têm t_ms constante quando o GT7
+    parou de preencher `current_lap_ms`. Como `packet_id` foi gravado junto,
+    dá para reconstruir o relógio sem perder nada.
+    """
+    it, ip = CHANNEL_NAMES.index("t_ms"), CHANNEL_NAMES.index("packet_id")
+    consertadas = 0
+    for v in sessao.voltas:
+        if len(v.amostras) < 10:
+            continue
+        pid0 = v.amostras[0][ip]
+        # o `packet_id` diz quanto tempo a volta durou de verdade; se o t_ms
+        # gravado discorda disso, o relógio parou em algum ponto
+        esperado = (v.amostras[-1][ip] - pid0) * 1000.0 / 60.0
+        gravado = v.amostras[-1][it] - v.amostras[0][it]
+        if esperado > 0 and abs(gravado - esperado) < esperado * 0.02:
+            continue                      # relógio confere
+        novas = []
+        for a in v.amostras:
+            linha = list(a)
+            linha[it] = int(round((a[ip] - pid0) * 1000.0 / 60.0))
+            novas.append(tuple(linha))
+        v.amostras = novas
+        consertadas += 1
+    return consertadas
+
+
+def marcar_parciais(sessao: "Session", fracao: float = 0.72) -> int:
+    """Marca como parcial toda volta bem mais curta que a volta típica.
+
+    O `lap_count` do GT7 reinicia quando você volta ao menu e entra de novo,
+    e a volta de entrada nos boxes fecha antes da linha. Sem isto, esses
+    pedaços entram como voltas completas e estragam a melhor volta e a média.
+    """
+    dists = sorted(v.distancia_m for v in sessao.voltas if v.distancia_m > 50)
+    if len(dists) < 3:
+        return 0
+    mediana = dists[len(dists) // 2]
+    n = 0
+    for v in sessao.voltas:
+        if not v.parcial and v.distancia_m < mediana * fracao:
+            v.parcial = True
+            n += 1
+    return n
+
+
+def marcar_incompletas(sessao: "Session", limite_ms: int = 1000) -> int:
+    """Marca a volta cujas amostras não cobrem o tempo que ela declara.
+
+    Acontece toda vez que você começa a gravar com o carro já rodando: o jogo
+    informa o tempo cheio da volta, mas faltam os primeiros segundos de
+    telemetria. A volta parece completa (a distância engana — mediu 95% da
+    normal) e entra na análise levando um buraco junto, o que desloca tudo que
+    é medido por distância. Fora do relatório ela para de contaminar; para
+    olhar mesmo assim, é só reincluir na aba Voltas.
+    """
+    n = 0
+    for v in sessao.voltas:
+        if v.parcial or "incompleta" in v.flags:
+            continue
+        # tempo_ms <= 0 é o jogo dizendo que não sabe cronometrar esta volta.
+        # Sem tempo válido ela não tem o que comparar, e pior: entrava no
+        # relatório mesmo assim, porque a distância parecia normal (87% da
+        # volta típica passa longe do corte das parciais).
+        if v.tempo_ms <= 0 or v.buraco_ms > limite_ms:
+            v.flags.append("incompleta")
+            v.incluida = False
+            n += 1
+    return n
+
+
+def atualizar_voltas(caminho: str, voltas: List[Lap]) -> None:
+    """Grava inclusão, flags e nota de cada volta no arquivo da sessão."""
+    con = sqlite3.connect(caminho)
+    try:
+        colunas = [d[1] for d in con.execute("PRAGMA table_info(volta)")]
+        if "flags" not in colunas:
+            con.execute("ALTER TABLE volta ADD COLUMN flags TEXT")
+            con.execute("ALTER TABLE volta ADD COLUMN nota TEXT")
+        if "pneu" not in colunas:
+            con.execute("ALTER TABLE volta ADD COLUMN pneu TEXT")
+        con.executemany(
+            "UPDATE volta SET incluida=?, flags=?, nota=?, pneu=? WHERE id=?",
+            [(int(v.incluida), ",".join(v.flags), v.nota, v.pneu or "", v.id)
+             for v in voltas if v.id])
+        con.commit()
+    except sqlite3.Error as exc:
+        # Silencioso este erro significava rotulo de pneu e inclusao de volta
+        # perdidos sem aviso: o usuario marca, a tela mostra marcado, e o
+        # arquivo nao tem nada.
+        _reg.error("falha ao atualizar %d volta(s) em %s: %s",
+                   len(voltas), os.path.basename(caminho), exc)
+    finally:
+        con.close()
+
+
+def listar_sessoes() -> List[Dict[str, Any]]:
+    """Lista as sessões gravadas, mais recente primeiro."""
+    if not os.path.isdir(SESSION_DIR):
+        return []
+    out = []
+    for nome in os.listdir(SESSION_DIR):
+        if not nome.endswith(".db"):
+            continue
+        caminho = os.path.join(SESSION_DIR, nome)
+        try:
+            con = sqlite3.connect(caminho)
+            linha = con.execute("SELECT criada_em, pista, pneu, car_name "
+                                "FROM sessao").fetchone()
+            n = con.execute("SELECT COUNT(*) FROM volta").fetchone()[0]
+            con.close()
+            out.append({"caminho": caminho, "arquivo": nome, "criada_em": linha[0],
+                        "pista": linha[1], "pneu": linha[2], "car_name": linha[3],
+                        "voltas": n, "mtime": os.path.getmtime(caminho)})
+        except sqlite3.Error as exc:
+            # Sem isto uma sessao corrompida simplesmente nao aparece na
+            # lista, e o usuario conclui que o programa a perdeu.
+            _reg.warning("ignorando %s: nao abriu como sessao (%s)", nome, exc)
+            continue
+    return sorted(out, key=lambda x: x["mtime"], reverse=True)
+
+
+def atualizar_metadados(caminho: str, **campos: Any) -> None:
+    """Grava pista/pneu/notas/pista_auto de volta no arquivo da sessão."""
+    permitidos = {"pista", "pneu", "notas", "pista_auto", "pista_confianca",
+                  "car_category"}
+    campos = {k: v for k, v in campos.items() if k in permitidos}
+    if not campos:
+        return
+    con = sqlite3.connect(caminho)
+    try:
+        atrib = ", ".join("%s=?" % k for k in campos)
+        con.execute("UPDATE sessao SET %s" % atrib, tuple(campos.values()))
+        con.commit()
+    except sqlite3.Error as exc:
+        _reg.error("falha ao gravar metadados (%s) em %s: %s",
+                   ", ".join(sorted(campos)), os.path.basename(caminho), exc)
+    finally:
+        con.close()
+
+
+def exportar(sessao: Session, destino: str) -> str:
+    """Salva a sessão num arquivo avulso, para levar para outra máquina."""
+    if not sessao.caminho or not os.path.exists(sessao.caminho):
+        sessao.caminho = salvar(sessao)
+    if not destino.lower().endswith(".gt7db"):
+        destino += ".gt7db"
+    shutil.copy2(sessao.caminho, destino)
+    return destino
+
+
+def importar(origem: str) -> str:
+    """Traz uma sessão de fora para a pasta `sessoes/` e devolve o caminho."""
+    if not os.path.exists(origem):
+        raise FileNotFoundError(origem)
+    con = sqlite3.connect(origem)          # valida antes de copiar
+    try:
+        con.execute("SELECT criada_em FROM sessao").fetchone()
+        con.execute("SELECT COUNT(*) FROM volta").fetchone()
+    except sqlite3.Error as exc:
+        raise ValueError("arquivo não parece uma sessão do GT7: %s" % exc)
+    finally:
+        con.close()
+    os.makedirs(SESSION_DIR, exist_ok=True)
+    base = os.path.splitext(os.path.basename(origem))[0]
+    destino = os.path.join(SESSION_DIR, base + ".db")
+    n = 1
+    while os.path.exists(destino):
+        destino = os.path.join(SESSION_DIR, "%s_%d.db" % (base, n))
+        n += 1
+    shutil.copy2(origem, destino)
+    return destino

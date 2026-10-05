@@ -1,0 +1,6 @@
+# Salsa20 acelerado (opcional): sem ele o projeto usa o fallback puro-Python
+pycryptodome>=3.20
+
+# Comentário e análise por IA na aba Comparar (opcional, desligado por padrão).
+# Precisa também de credencial: ANTHROPIC_API_KEY ou `ant auth login`.
+anthropic>=0.40

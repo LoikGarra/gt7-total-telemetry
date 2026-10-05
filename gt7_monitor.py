@@ -1,0 +1,1475 @@
+"""Telemetria do Gran Turismo 7 (PS4/PS5) - programa principal.
+
+Executar:
+    python gt7_monitor.py
+    python gt7_monitor.py --ip 192.168.0.10 --type auto
+
+Abas:
+    Painel          - leitura ao vivo (velocidade, RPM, marcha, pedais, pneus)
+    Sessao          - abrir/encerrar sessao, escolher voltas, importar/exportar
+    Relatorio       - relatorio da sessao inteira, aqui dentro
+    Voltas          - relatorio de uma volta especifica
+    Comparar        - duas sessoes sobrepostas (mesma pista)
+    Todos os campos - todos os campos do pacote, com offset e unidade
+    Bruto           - hex do pacote cifrado e decifrado + estatisticas
+"""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import json
+import logging
+import os
+import sys
+import threading
+import time
+import tkinter as tk
+import traceback
+import webbrowser
+from datetime import datetime
+from tkinter import filedialog, messagebox, ttk
+from typing import Any, Dict, Optional
+
+from gt7 import ai
+from gt7 import analysis as an
+from gt7 import cars
+from gt7 import log
+from gt7 import protocol as proto
+from gt7 import report as rep
+from gt7 import session as ses
+from gt7 import tracks
+from gt7 import ui_report
+from gt7.client import GT7Client
+
+_reg = log.obter("monitor")
+
+# compostos de pneu do GT7 (o protocolo não informa: é você quem escolhe)
+PNEUS = ["Comfort Hard", "Comfort Medium", "Comfort Soft",
+         "Sports Hard", "Sports Medium", "Sports Soft",
+         "Racing Hard", "Racing Medium", "Racing Soft",
+         "Intermediate", "Heavy Wet", "Dirt"]
+
+# --------------------------------------------------------------------------
+# aparencia
+# --------------------------------------------------------------------------
+BG = "#15181d"
+PANEL = "#1e232b"
+PANEL2 = "#262c36"
+FG = "#e6e9ef"
+MUTED = "#8b93a1"
+RED = "#e8474b"
+GREEN = "#3ecf8e"
+YELLOW = "#f5a623"
+BLUE = "#4a9eff"
+
+CONFIG_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "gt7_config.json")
+SESSION_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sessoes")
+
+UI_HZ = 20  # atualizacoes de tela por segundo
+
+
+def load_config() -> Dict[str, Any]:
+    try:
+        with open(CONFIG_PATH, "r", encoding="utf-8") as fh:
+            return json.load(fh)
+    except (OSError, ValueError) as exc:
+        _reg.warning("config nao lida (%s): comecando com os padroes", exc)
+        return {}
+
+
+def save_config(cfg: Dict[str, Any]) -> None:
+    try:
+        with open(CONFIG_PATH, "w", encoding="utf-8") as fh:
+            json.dump(cfg, fh, indent=2)
+    except OSError as exc:
+        # Sem isto o IP some a cada abertura e nao ha pista do motivo.
+        _reg.error("nao foi possivel gravar %s: %s", CONFIG_PATH, exc)
+
+
+def format_value(field: proto.Field, value: Any) -> str:
+    if isinstance(value, (bytes, bytearray)):
+        txt = value.decode("ascii", "replace").replace("\x00", ".")
+        return "%s  (%s)" % (value.hex(" ").upper(), txt)
+    if isinstance(value, float):
+        if abs(value) >= 10000 or (value != 0 and abs(value) < 0.001):
+            return "%.6g" % value
+        return "%.4f" % value
+    if field.name == "flags":
+        return "0x%04X  (%s)" % (value, format(value, "012b"))
+    if field.name == "magic":
+        return "0x%08X" % (value & 0xFFFFFFFF)
+    return str(value)
+
+
+# --------------------------------------------------------------------------
+# widgets auxiliares
+# --------------------------------------------------------------------------
+class Bar(tk.Canvas):
+    """Barra horizontal simples desenhada em canvas."""
+
+    def __init__(self, master, width=240, height=18, color=GREEN, maximum=100.0):
+        super().__init__(master, width=width, height=height, bg=PANEL2,
+                         highlightthickness=0, bd=0)
+        self._cw, self._ch = width, height
+        self._max = maximum
+        self._color = color
+        self._rect = self.create_rectangle(0, 0, 0, height, fill=color, width=0)
+        self._text = self.create_text(width - 6, height // 2, anchor="e",
+                                      fill=FG, font=("Consolas", 9), text="")
+
+    def set(self, value: float, text: Optional[str] = None, color: Optional[str] = None):
+        frac = 0.0 if self._max <= 0 else max(0.0, min(1.0, value / self._max))
+        self.coords(self._rect, 0, 0, self._cw * frac, self._ch)
+        if color and color != self._color:
+            self._color = color
+            self.itemconfigure(self._rect, fill=color)
+        self.itemconfigure(self._text, text=text if text is not None else "%.0f" % value)
+
+
+class RpmBar(tk.Canvas):
+    """Barra de RPM com zona de alerta e limitador."""
+
+    def __init__(self, master, width=520, height=28):
+        super().__init__(master, width=width, height=height, bg=PANEL2,
+                         highlightthickness=0, bd=0)
+        self._cw, self._ch = width, height
+        self._zone = self.create_rectangle(0, 0, 0, height, fill="#3a2a2a", width=0)
+        self._bar = self.create_rectangle(0, 0, 0, height, fill=GREEN, width=0)
+        self._text = self.create_text(width // 2, height // 2, fill=FG,
+                                      font=("Consolas", 11, "bold"), text="0 rpm")
+
+    def set(self, rpm: float, alert_min: int, alert_max: int):
+        top = max(float(alert_max or 0), rpm, 1000.0) * 1.05
+        if alert_min:
+            x0 = self._cw * alert_min / top
+            self.coords(self._zone, x0, 0, self._cw, self._ch)
+        frac = max(0.0, min(1.0, rpm / top))
+        color = GREEN
+        if alert_max and rpm >= alert_max:
+            color = RED
+        elif alert_min and rpm >= alert_min:
+            color = YELLOW
+        self.coords(self._bar, 0, 0, self._cw * frac, self._ch)
+        self.itemconfigure(self._bar, fill=color)
+        self.itemconfigure(self._text, text="%.0f rpm" % rpm)
+
+
+class Led(tk.Canvas):
+    """Indicador redondo on/off para as flags."""
+
+    def __init__(self, master, label: str):
+        super().__init__(master, width=185, height=20, bg=PANEL,
+                         highlightthickness=0, bd=0)
+        self._dot = self.create_oval(3, 5, 13, 15, fill="#39414f", width=0)
+        self.create_text(20, 10, anchor="w", fill=MUTED, text=label,
+                         font=("Segoe UI", 9))
+
+    def set(self, on: bool, color: str = GREEN):
+        self.itemconfigure(self._dot, fill=color if on else "#39414f")
+
+
+# --------------------------------------------------------------------------
+# aplicacao
+# --------------------------------------------------------------------------
+class App(tk.Tk):
+    def __init__(self, ip: str = "", ptype: str = "auto"):
+        super().__init__()
+        self.title("GT7 Telemetria - Monitor de Validação")
+        self.geometry("1180x820")
+        self.minsize(1000, 700)
+        self.configure(bg=BG)
+
+        cfg = load_config()
+        self.var_ip = tk.StringVar(value=ip or cfg.get("ip", ""))
+        self.var_type = tk.StringVar(value=ptype or cfg.get("packet_type", "auto"))
+        self.var_freeze = tk.BooleanVar(value=False)
+        self.var_record = tk.BooleanVar(value=False)
+
+        self.client: Optional[GT7Client] = None
+        self._rows: Dict[str, str] = {}       # nome do campo -> id no treeview
+        self._row_cache: Dict[str, str] = {}  # nome do campo -> ultimo texto
+        self._tree_type: Optional[str] = None
+        self._csv_file = None
+        self._csv_writer = None
+        self._csv_lock = threading.Lock()
+        self._csv_fields: list = []
+        self._csv_rows = 0
+        self._last_raw_update = 0.0
+
+        # sessão
+        self.recorder: Optional[ses.SessionRecorder] = None
+        self.sessao: Optional[ses.Session] = None
+        self.var_pista = tk.StringVar(value=cfg.get("pista", ""))
+        self.var_notas = tk.StringVar(value="")
+        self.var_modo = tk.StringVar(value="Sessão completa")
+        self._paineis_sujos = False
+
+        self._build_style()
+        self._build_topbar()
+        self._build_notebook()
+        self._build_statusbar()
+
+        # O Tk engole o que estoura dentro de um callback; aqui ele passa
+        # a cair no arquivo de log em vez de num stderr que ninguem le.
+        log.instalar_hook_tk(self)
+
+        self.protocol("WM_DELETE_WINDOW", self._on_close)
+        self.after(int(1000 / UI_HZ), self._tick)
+
+    # ---------------------------------------------------------------- estilo
+    def _build_style(self):
+        st = ttk.Style(self)
+        try:
+            st.theme_use("clam")
+        except tk.TclError:
+            pass
+        st.configure(".", background=BG, foreground=FG, fieldbackground=PANEL2,
+                     bordercolor=PANEL2, font=("Segoe UI", 9))
+        st.configure("TFrame", background=BG)
+        st.configure("Panel.TFrame", background=PANEL)
+        st.configure("TLabel", background=BG, foreground=FG)
+        st.configure("Panel.TLabel", background=PANEL, foreground=FG)
+        st.configure("Muted.TLabel", background=PANEL, foreground=MUTED)
+        st.configure("Title.TLabel", background=PANEL, foreground=MUTED,
+                     font=("Segoe UI", 9, "bold"))
+        st.configure("Big.TLabel", background=PANEL, foreground=FG,
+                     font=("Consolas", 40, "bold"))
+        st.configure("Gear.TLabel", background=PANEL, foreground=BLUE,
+                     font=("Consolas", 40, "bold"))
+        st.configure("Value.TLabel", background=PANEL, foreground=FG,
+                     font=("Consolas", 11))
+        st.configure("Car.TLabel", background=PANEL, foreground=YELLOW,
+                     font=("Segoe UI", 12, "bold"))
+        st.configure("TButton", background=PANEL2, foreground=FG, borderwidth=0,
+                     padding=6)
+        st.map("TButton", background=[("active", "#333b47")])
+        st.configure("TCheckbutton", background=BG, foreground=FG)
+        st.configure("TNotebook", background=BG, borderwidth=0)
+        st.configure("TNotebook.Tab", background=PANEL, foreground=MUTED,
+                     padding=(16, 7), borderwidth=0)
+        st.map("TNotebook.Tab", background=[("selected", PANEL2)],
+               foreground=[("selected", FG)])
+        st.configure("Treeview", background=PANEL, fieldbackground=PANEL,
+                     foreground=FG, rowheight=20, borderwidth=0,
+                     font=("Consolas", 9))
+        st.configure("Treeview.Heading", background=PANEL2, foreground=MUTED,
+                     borderwidth=0, font=("Segoe UI", 9, "bold"))
+        st.map("Treeview", background=[("selected", "#334155")])
+        st.configure("TEntry", fieldbackground=PANEL2, foreground=FG,
+                     insertcolor=FG, borderwidth=0)
+        st.configure("TCombobox", fieldbackground=PANEL2, background=PANEL2,
+                     foreground=FG, arrowcolor=FG, borderwidth=0)
+        st.map("TCombobox",
+               fieldbackground=[("readonly", PANEL2)],
+               foreground=[("readonly", FG)],
+               selectbackground=[("readonly", PANEL2)],
+               selectforeground=[("readonly", FG)])
+        self.option_add("*TCombobox*Listbox.background", PANEL2)
+        self.option_add("*TCombobox*Listbox.foreground", FG)
+        self.option_add("*TCombobox*Listbox.selectBackground", BLUE)
+
+    # --------------------------------------------------------------- topbar
+    def _build_topbar(self):
+        bar = ttk.Frame(self, padding=(10, 8))
+        bar.pack(fill="x")
+
+        ttk.Label(bar, text="IP do PlayStation:").pack(side="left")
+        ent = ttk.Entry(bar, textvariable=self.var_ip, width=18)
+        ent.pack(side="left", padx=(6, 14))
+        ent.bind("<Return>", lambda _e: self._toggle_connection())
+
+        ttk.Label(bar, text="Pacote:").pack(side="left")
+        cb = ttk.Combobox(bar, textvariable=self.var_type, width=6, state="readonly",
+                          values=["auto", "A", "B", "~", "C"])
+        cb.pack(side="left", padx=(6, 14))
+        cb.bind("<<ComboboxSelected>>", self._trocar_tipo)
+
+        self.btn_conn = ttk.Button(bar, text="Conectar", command=self._toggle_connection)
+        self.btn_conn.pack(side="left")
+
+        ttk.Checkbutton(bar, text="Congelar tela", variable=self.var_freeze).pack(
+            side="left", padx=(16, 0))
+        ttk.Checkbutton(bar, text="Gravar CSV", variable=self.var_record,
+                        command=self._toggle_record).pack(side="left", padx=(10, 0))
+
+        self.lbl_state = ttk.Label(bar, text="● parado", foreground=MUTED,
+                                   font=("Segoe UI", 10, "bold"))
+        self.lbl_state.pack(side="right")
+
+    # ------------------------------------------------------------- notebook
+    def _build_notebook(self):
+        nb = ttk.Notebook(self)
+        nb.pack(fill="both", expand=True, padx=10, pady=(0, 6))
+        self.tab_dash = ttk.Frame(nb, padding=8)
+        self.tab_sessao = ttk.Frame(nb, padding=8)
+        self.tab_rel = ttk.Frame(nb, padding=8)
+        self.tab_voltas = ttk.Frame(nb, padding=8)
+        self.tab_comp = ttk.Frame(nb, padding=8)
+        self.tab_estr = ttk.Frame(nb, padding=8)
+        self.tab_all = ttk.Frame(nb, padding=8)
+        self.tab_raw = ttk.Frame(nb, padding=8)
+        nb.add(self.tab_dash, text="Painel")
+        nb.add(self.tab_sessao, text="Sessão")
+        nb.add(self.tab_rel, text="Relatório")
+        nb.add(self.tab_voltas, text="Voltas")
+        nb.add(self.tab_comp, text="Comparar")
+        nb.add(self.tab_estr, text="Estratégia")
+        nb.add(self.tab_all, text="Todos os campos")
+        nb.add(self.tab_raw, text="Bruto / hex")
+        nb.enable_traversal()  # Ctrl+Tab alterna as abas
+        self.nb = nb
+        # Montar os gráficos custa caro. Em vez de remontar a cada clique,
+        # marcamos como "sujo" e só remontamos quando a aba aparece.
+        nb.bind("<<NotebookTabChanged>>", self._aba_mudou)
+        self._build_dashboard(self.tab_dash)
+        self._build_sessao(self.tab_sessao)
+
+        self.painel_sessao = ui_report.PainelSessao(self.tab_rel)
+        self.painel_sessao.pack(fill="both", expand=True)
+        self.painel_estr = ui_report.PainelEstrategia(self.tab_estr)
+        self.painel_estr.pack(fill="both", expand=True)
+        self.painel_voltas = ui_report.PainelVoltas(self.tab_voltas)
+        self.painel_voltas.pack(fill="both", expand=True)
+        self.painel_comp = ui_report.PainelComparar(
+            self.tab_comp, ses.listar_sessoes, ses.carregar)
+        self.painel_comp.pack(fill="both", expand=True)
+
+        self._build_all_fields(self.tab_all)
+        self._build_raw(self.tab_raw)
+
+    def _card(self, master, title: str) -> ttk.Frame:
+        outer = ttk.Frame(master, style="Panel.TFrame", padding=10)
+        ttk.Label(outer, text=title.upper(), style="Title.TLabel").pack(anchor="w",
+                                                                       pady=(0, 6))
+        return outer
+
+    def _build_dashboard(self, root):
+        root.columnconfigure(0, weight=3)
+        root.columnconfigure(1, weight=2)
+        root.rowconfigure(2, weight=1)
+
+        # --- velocidade / marcha -------------------------------------------
+        speed_card = self._card(root, "Velocidade e marcha")
+        speed_card.grid(row=0, column=0, sticky="nsew", padx=(0, 8), pady=(0, 8))
+        row = ttk.Frame(speed_card, style="Panel.TFrame")
+        row.pack(fill="x")
+
+        self.lbl_speed = ttk.Label(row, text="0", style="Big.TLabel")
+        self.lbl_speed.pack(side="left")
+        ttk.Label(row, text=" km/h", style="Muted.TLabel").pack(side="left",
+                                                               pady=(24, 0))
+        self.lbl_gear = ttk.Label(row, text="N", style="Gear.TLabel")
+        self.lbl_gear.pack(side="right", padx=(0, 10))
+        ttk.Label(row, text="marcha  ", style="Muted.TLabel").pack(side="right",
+                                                                  pady=(24, 0))
+
+        self.rpm_bar = RpmBar(speed_card)
+        self.rpm_bar.pack(fill="x", pady=(8, 4))
+        self.lbl_rpm_info = ttk.Label(speed_card, text="", style="Muted.TLabel")
+        self.lbl_rpm_info.pack(anchor="w")
+
+        for label, attr, color in (("Acelerador", "bar_thr", GREEN),
+                                   ("Freio", "bar_brk", RED),
+                                   ("Embreagem", "bar_clu", BLUE)):
+            line = ttk.Frame(speed_card, style="Panel.TFrame")
+            line.pack(fill="x", pady=2)
+            ttk.Label(line, text=label, style="Muted.TLabel", width=11).pack(side="left")
+            bar = Bar(line, width=380, color=color)
+            bar.pack(side="left", fill="x", expand=True)
+            setattr(self, attr, bar)
+
+        # --- corrida --------------------------------------------------------
+        race_card = self._card(root, "Corrida")
+        race_card.grid(row=0, column=1, sticky="nsew", pady=(0, 8))
+        self.race_labels = {}
+        for key, text in (("lap", "Volta"), ("cur", "Volta atual"),
+                          ("last", "Última volta"), ("best", "Melhor volta"),
+                          ("pos", "Posição"), ("tod", "Hora na pista")):
+            line = ttk.Frame(race_card, style="Panel.TFrame")
+            line.pack(fill="x", pady=1)
+            ttk.Label(line, text=text, style="Muted.TLabel", width=13).pack(side="left")
+            lbl = ttk.Label(line, text="-", style="Value.TLabel")
+            lbl.pack(side="left")
+            self.race_labels[key] = lbl
+
+        # --- motor ----------------------------------------------------------
+        eng_card = self._card(root, "Motor e combustível")
+        eng_card.grid(row=1, column=0, sticky="nsew", padx=(0, 8), pady=(0, 8))
+        grid = ttk.Frame(eng_card, style="Panel.TFrame")
+        grid.pack(fill="x")
+        self.eng_labels = {}
+        items = (("fuel", "Combustível"), ("boost", "Turbo"),
+                 ("oilp", "Pressão óleo"), ("oilt", "Temp. óleo"),
+                 ("watt", "Temp. água"), ("ride", "Altura"),
+                 ("power", "Powertrain"), ("cat", "Categoria"))
+        for i, (key, text) in enumerate(items):
+            r, c = divmod(i, 2)
+            cell = ttk.Frame(grid, style="Panel.TFrame")
+            cell.grid(row=r, column=c, sticky="w", padx=(0, 24), pady=1)
+            ttk.Label(cell, text=text, style="Muted.TLabel", width=13).pack(side="left")
+            lbl = ttk.Label(cell, text="-", style="Value.TLabel")
+            lbl.pack(side="left")
+            self.eng_labels[key] = lbl
+
+        carro = ttk.Frame(eng_card, style="Panel.TFrame")
+        carro.pack(fill="x", pady=(8, 0))
+        ttk.Label(carro, text="Carro", style="Muted.TLabel", width=13).pack(side="left")
+        self.eng_labels["car"] = ttk.Label(carro, text="-", style="Car.TLabel")
+        self.eng_labels["car"].pack(side="left")
+
+        # --- flags ----------------------------------------------------------
+        flag_card = self._card(root, "Flags do simulador")
+        flag_card.grid(row=1, column=1, sticky="nsew", pady=(0, 8))
+        fg = ttk.Frame(flag_card, style="Panel.TFrame")
+        fg.pack(fill="both", expand=True)
+        self.leds = {}
+        for i, (_bit, name, label) in enumerate(proto.FLAGS):
+            led = Led(fg, label)
+            led.grid(row=i % 6, column=i // 6, sticky="w")
+            self.leds[name] = led
+
+        # --- pneus ----------------------------------------------------------
+        tyre_card = self._card(root, "Pneus e rodas")
+        tyre_card.grid(row=2, column=0, columnspan=2, sticky="nsew")
+        tg = ttk.Frame(tyre_card, style="Panel.TFrame")
+        tg.pack(fill="both", expand=True)
+        headers = ("", "Temp. (°C)", "Vel. sup. (km/h)", "Slip ratio",
+                   "Susp. (mm)", "Raio (m)", "Piso")
+        for c, h in enumerate(headers):
+            ttk.Label(tg, text=h, style="Title.TLabel").grid(row=0, column=c,
+                                                             padx=10, pady=(0, 4),
+                                                             sticky="w")
+        self.tyre_labels = {}
+        names = (("fl", "Diant. esquerdo"), ("fr", "Diant. direito"),
+                 ("rl", "Tras. esquerdo"), ("rr", "Tras. direito"))
+        for r, (key, label) in enumerate(names, start=1):
+            ttk.Label(tg, text=label, style="Muted.TLabel").grid(row=r, column=0,
+                                                                padx=10, sticky="w")
+            self.tyre_labels[key] = []
+            for c in range(1, len(headers)):
+                lbl = ttk.Label(tg, text="-", style="Value.TLabel")
+                lbl.grid(row=r, column=c, padx=10, sticky="w")
+                self.tyre_labels[key].append(lbl)
+
+    # ---------------------------------------------------------------- sessão
+    def _build_sessao(self, root):
+        topo = ttk.Frame(root)
+        topo.pack(fill="x", pady=(0, 8))
+        ttk.Label(topo, text="Pista:").grid(row=0, column=0, sticky="w")
+        ttk.Combobox(topo, textvariable=self.var_pista, width=26,
+                     values=tracks.nomes()).grid(row=0, column=1, padx=(6, 14))
+        # O pneu saiu daqui: uma sessão tem vários stints e cada um pode ter
+        # composto diferente. Agora é rótulo por volta, no menu de botão
+        # direito da lista de voltas.
+        ttk.Label(topo, text="Notas:").grid(row=0, column=4, sticky="w")
+        ttk.Entry(topo, textvariable=self.var_notas).grid(
+            row=0, column=5, padx=(6, 0), sticky="ew")
+        topo.columnconfigure(5, weight=1)
+        ttk.Label(topo, text="Capturar:").grid(row=1, column=0, sticky="w",
+                                               pady=(6, 0))
+        ttk.Combobox(topo, textvariable=self.var_modo, width=24, state="readonly",
+                     values=["Sessão completa", "Uma volta só"]).grid(
+            row=1, column=1, padx=(6, 14), pady=(6, 0), sticky="w")
+        ttk.Label(topo, foreground=MUTED,
+                  text="\"Uma volta só\" encerra sozinho quando a primeira volta "
+                       "inteira fechar — útil para gravar volta de referência de "
+                       "um replay.").grid(row=1, column=2, columnspan=4,
+                                          sticky="w", pady=(6, 0))
+
+        botoes = ttk.Frame(root)
+        botoes.pack(fill="x", pady=(0, 8))
+        self.btn_sessao = ttk.Button(botoes, text="Abrir sessão",
+                                     command=self._toggle_sessao)
+        self.btn_sessao.pack(side="left")
+        ttk.Button(botoes, text="Pneus / stints...",
+                   command=self._abrir_stints).pack(side="left", padx=(8, 0))
+        ttk.Button(botoes, text="Abrir sessão salva...",
+                   command=self._abrir_sessao_salva).pack(side="left", padx=6)
+        ttk.Button(botoes, text="Importar...",
+                   command=self._importar_sessao).pack(side="left")
+        ttk.Button(botoes, text="Exportar...",
+                   command=self._exportar_sessao).pack(side="left", padx=6)
+        ttk.Button(botoes, text="Relatório em HTML",
+                   command=self._gerar_relatorio).pack(side="left")
+        ttk.Button(botoes, text="Excluir todas",
+                   command=lambda: self._marcar_todas(False)).pack(side="right")
+        ttk.Button(botoes, text="Incluir todas",
+                   command=lambda: self._marcar_todas(True)).pack(side="right", padx=6)
+
+        self.lbl_sessao = ttk.Label(
+            root, foreground=MUTED,
+            text="Nenhuma sessão aberta. Conecte, entre na pista e clique em "
+                 "Abrir sessão.  ·  Duplo clique inclui/exclui uma volta; "
+                 "botão direito marca box, batida, saída de pista...")
+        self.lbl_sessao.pack(anchor="w", pady=(0, 6))
+
+        cols = ("tempo", "dist", "vmax", "vmed", "fora", "temps", "marcas",
+                "incluir")
+        self.tree_voltas = ttk.Treeview(root, columns=cols, show="tree headings",
+                                        height=15)
+        self.tree_voltas.heading("#0", text="Volta")
+        self.tree_voltas.column("#0", width=140, anchor="w")
+        for c, t, w in (("tempo", "Tempo", 100), ("dist", "Distância", 95),
+                        ("vmax", "Vel. máx", 85), ("vmed", "Vel. média", 90),
+                        ("fora", "Fora", 60),
+                        ("temps", "Pneus DE / DD / TE / TD (°C)", 200),
+                        ("marcas", "Marcações", 150),
+                        ("incluir", "No relatório", 95)):
+            self.tree_voltas.heading(c, text=t)
+            self.tree_voltas.column(c, width=w, anchor="w")
+        vs = ttk.Scrollbar(root, orient="vertical", command=self.tree_voltas.yview)
+        self.tree_voltas.configure(yscrollcommand=vs.set)
+        self.tree_voltas.pack(side="left", fill="both", expand=True)
+        vs.pack(side="right", fill="y")
+        self.tree_voltas.bind("<Double-1>", self._toggle_inclusao)
+        self.tree_voltas.bind("<space>", self._toggle_inclusao)
+        self.tree_voltas.bind("<Button-3>", self._menu_volta)
+        self.menu_volta = tk.Menu(self, tearoff=0, bg=PANEL, fg=FG,
+                                  activebackground=BLUE)
+        for chave, rotulo in ses.FLAGS_VOLTA.items():
+            self.menu_volta.add_command(
+                label="Marcar: " + rotulo,
+                command=lambda c=chave: self._marcar_volta(c))
+        self.menu_volta.add_separator()
+        sub = tk.Menu(self.menu_volta, tearoff=0, bg=PANEL, fg=FG,
+                      activebackground=BLUE)
+        for nome in PNEUS:
+            sub.add_command(label=nome,
+                            command=lambda p=nome: self._marcar_pneu(p))
+        sub.add_separator()
+        sub.add_command(label="(sem rótulo)", command=lambda: self._marcar_pneu(""))
+        self.menu_volta.add_cascade(label="Pneu do stint", menu=sub)
+        self.menu_volta.add_separator()
+        self.menu_volta.add_command(label="Limpar marcações",
+                                    command=lambda: self._marcar_volta(None))
+        self.menu_volta.add_command(label="Anotar...", command=self._anotar_volta)
+        self.tree_voltas.tag_configure("fora", foreground=MUTED)
+        self.tree_voltas.tag_configure("melhor", foreground=GREEN)
+
+    def _toggle_sessao(self):
+        if self.recorder and self.recorder.ativo:
+            self.sessao = self.recorder.encerrar()
+            self.recorder = None
+            _reg.info("sessao encerrada: %d volta(s) capturada(s)",
+                      len(self.sessao.voltas))
+            self.btn_sessao.configure(text="Abrir sessão")
+            if not self.sessao.voltas:
+                self.lbl_sessao.configure(
+                    text="Sessão encerrada sem nenhuma volta completa.")
+            else:
+                self._detectar_pista(self.sessao)
+                self._marcar_boxes(self.sessao)
+                caminho = ses.salvar(self.sessao)
+                self.lbl_sessao.configure(
+                    text="Sessão encerrada · %d voltas · salva em %s"
+                         % (len(self.sessao.voltas), os.path.basename(caminho)))
+            self._atualizar_lista_voltas()
+            self._atualizar_paineis()
+            return
+
+        if not self.client:
+            messagebox.showwarning(
+                "Sem conexão", "Conecte ao PlayStation antes de abrir a sessão.")
+            return
+        cfg = load_config()
+        cfg.update({"pista": self.var_pista.get()})
+        save_config(cfg)
+        modo = ("volta_unica" if self.var_modo.get().startswith("Uma")
+                else "sessao")
+        self.recorder = ses.SessionRecorder(self.var_pista.get().strip(), "",
+                                            self.var_notas.get().strip(),
+                                            modo=modo)
+        self.recorder.iniciar()
+        _reg.info("sessao aberta: pista=%r modo=%s",
+                  self.var_pista.get().strip() or "(nao informada)", modo)
+        self.sessao = None
+        self.btn_sessao.configure(text="Encerrar sessão")
+        self.tree_voltas.delete(*self.tree_voltas.get_children())
+
+    def _atualizar_lista_voltas(self):
+        self.tree_voltas.delete(*self.tree_voltas.get_children())
+        if not self.sessao:
+            return
+        melhor = self.sessao.melhor_volta
+        for v in self.sessao.voltas:
+            st = an.estatisticas_volta(v)
+            if not st:
+                continue
+            tags = []
+            if not v.incluida or v.parcial:
+                tags.append("fora")
+            elif melhor and v is melhor:
+                tags.append("melhor")
+            temps = " / ".join("%.0f" % st["temp_%s_med" % r] for r in an.RODAS)
+            rot = "Volta %d%s" % (v.numero, "  (parcial)" if v.parcial else "")
+            self.tree_voltas.insert(
+                "", "end", iid=str(id(v)), text=rot, tags=tags,
+                values=(st["tempo_str"], "%.0f m" % st["distancia_m"],
+                        "%.1f" % st["vel_max"], "%.1f" % st["vel_media"],
+                        st["amostras_fora"] or "-", temps,
+                        v.rotulo_flags() or "-",
+                        "sim" if v.incluida and not v.parcial else "não"))
+
+    def _atualizar_paineis(self):
+        """Marca as abas de relatório para remontar quando forem abertas.
+
+        Remontar na hora deixava a interface travada a cada clique numa volta:
+        são dezenas de gráficos redesenhados para uma mudança que talvez nem
+        esteja visível.
+        """
+        self._paineis_sujos = True
+        try:
+            aba = self.nb.tab(self.nb.select(), "text")
+        except Exception:
+            return
+        if aba in ("Relatório", "Voltas"):
+            self._remontar_paineis()
+
+    def _aba_mudou(self, _evt=None):
+        try:
+            aba = self.nb.tab(self.nb.select(), "text")
+        except Exception:
+            return
+        if self._paineis_sujos and aba in ("Relatório", "Voltas", "Estratégia"):
+            self._remontar_paineis()
+
+    def _remontar_paineis(self):
+        self._paineis_sujos = False
+        self.configure(cursor="watch")
+        self.update_idletasks()
+        try:
+            self.painel_sessao.mostrar(self.sessao)
+            self.painel_voltas.mostrar(self.sessao)
+            self.painel_estr.mostrar(self.sessao)
+        except Exception as exc:
+            self.lbl_status.configure(text="Erro ao montar o relatório: %s: %s"
+                                           % (type(exc).__name__, exc))
+        finally:
+            self.configure(cursor="")
+
+    def _detectar_pista(self, sessao) -> None:
+        """Reconhece a pista pelo comprimento, curvas e formato do traçado."""
+        # Só voltas inteiras. Fragmentos de `lap_count` reiniciado e voltas
+        # de entrada no box puxavam a média de 4573 m para 3693 m — 19% de
+        # erro, e como `identificar` descarta candidatos fora de 6%, a pista
+        # certa era eliminada antes de ser considerada.
+        voltas = [v for v in sessao.voltas
+                  if v.amostras and v.distancia_m > 300
+                  and not v.parcial and "incompleta" not in v.flags]
+        if len(voltas) < 2:
+            voltas = [v for v in sessao.voltas
+                      if v.amostras and v.distancia_m > 300]
+        if not voltas:
+            return
+        ref = max(voltas, key=lambda v: v.distancia_m)
+        comp = an.media([v.distancia_m for v in voltas])
+        curvas = len(an.detectar_curvas(ref))
+        pontos = an.tracado(ref, passo=2)
+        # A reta mais longa e o desnível valem 0,48 da confiança — quase
+        # metade. Sem passá-los, `identificar` pula os dois blocos e decide
+        # só por comprimento e número de curvas, que é o que confundia
+        # Autopolis com Deep Forest.
+        med = tracks.medir(ref)
+        try:
+            candidatos = tracks.identificar(
+                comp, curvas, pontos,
+                reta_maior=med.get("reta_maior", 0.0),
+                desnivel=med.get("desnivel", 0.0))
+        except Exception:
+            _reg.exception("falha ao identificar a pista "
+                           "(%.0f m, %d curvas)", comp, curvas)
+            return
+        if not candidatos:
+            _reg.info("pista nao reconhecida: %.0f m, %d curvas, "
+                      "reta maior %.0f m", comp, curvas,
+                      med.get("reta_maior", 0.0))
+            return
+        melhor = candidatos[0]
+        _reg.info("pista reconhecida: %s (%.0f%%) — %s",
+                  melhor["nome"], melhor["confianca"] * 100, melhor["motivo"])
+        sessao.pista_auto = melhor["nome"]
+        sessao.pista_confianca = melhor["confianca"]
+
+        if sessao.pista:      # você já informou: só aprende a assinatura
+            tracks.registrar(sessao.pista, comp, curvas, pontos)
+            return
+        opcoes = "\n".join("  %s (%.0f%%) — %s" % (c["nome"], c["confianca"] * 100,
+                                                   c["motivo"])
+                           for c in candidatos[:3])
+        if messagebox.askyesno(
+                "Pista reconhecida",
+                "Pela telemetria: %s m de volta e %d curvas.\n\n"
+                "Palpites:\n%s\n\nUsar \"%s\" como pista desta sessão?"
+                % (round(comp), curvas, opcoes, melhor["nome"])):
+            sessao.pista = melhor["nome"]
+            self.var_pista.set(melhor["nome"])
+            tracks.registrar(melhor["nome"], comp, curvas, pontos)
+
+    def _exportar_sessao(self):
+        if not self.sessao:
+            messagebox.showinfo("Sem sessão", "Abra ou grave uma sessão antes.")
+            return
+        destino = filedialog.asksaveasfilename(
+            title="Exportar sessão", defaultextension=".gt7db",
+            initialfile=self.sessao.nome_padrao() + ".gt7db",
+            filetypes=[("Sessão GT7", "*.gt7db"), ("Todos", "*.*")])
+        if not destino:
+            return
+        try:
+            caminho = ses.exportar(self.sessao, destino)
+        except OSError as exc:
+            messagebox.showerror("Exportar", str(exc))
+            return
+        self.lbl_sessao.configure(text="Sessão exportada para %s" % caminho)
+
+    def _importar_sessao(self):
+        origem = filedialog.askopenfilename(
+            title="Importar sessão",
+            filetypes=[("Sessão GT7", "*.gt7db *.db"), ("Todos", "*.*")])
+        if not origem:
+            return
+        try:
+            caminho = ses.importar(origem)
+            self.sessao = ses.carregar(caminho)
+        except (OSError, ValueError) as exc:
+            messagebox.showerror("Importar", str(exc))
+            return
+        self.var_pista.set(self.sessao.pista)
+        self.var_notas.set(self.sessao.notas)
+        self.lbl_sessao.configure(
+            text="Sessão importada: %s · %d voltas"
+                 % (os.path.basename(caminho), len(self.sessao.voltas)))
+        self._atualizar_lista_voltas()
+        self._atualizar_paineis()
+        self.painel_comp.recarregar()
+
+    def _volta_do_item(self, iid):
+        for v in (self.sessao.voltas if self.sessao else []):
+            if str(id(v)) == iid:
+                return v
+        return None
+
+    def _toggle_inclusao(self, _evt=None):
+        sel = self.tree_voltas.selection()
+        if not sel or not self.sessao:
+            return
+        for iid in sel:
+            v = self._volta_do_item(iid)
+            if v is None:
+                continue
+            if v.parcial and not v.incluida:
+                # deixa incluir uma parcial, mas ela continua marcada como tal
+                v.parcial = False
+            v.incluida = not v.incluida
+        self._salvar_inclusao()
+        self._atualizar_lista_voltas()
+        self._atualizar_paineis()
+
+    def _menu_volta(self, evt):
+        iid = self.tree_voltas.identify_row(evt.y)
+        if iid:
+            self.tree_voltas.selection_set(iid)
+            self.menu_volta.tk_popup(evt.x_root, evt.y_root)
+
+    def _marcar_volta(self, flag):
+        """Põe ou tira uma marcação nas voltas selecionadas."""
+        if not self.sessao:
+            return
+        for iid in self.tree_voltas.selection():
+            v = self._volta_do_item(iid)
+            if v is None:
+                continue
+            if flag is None:
+                v.flags = []
+            elif flag in v.flags:
+                v.flags.remove(flag)
+            else:
+                v.flags.append(flag)
+            # uma volta com problema sai do relatório por padrão
+            if flag in ("box", "batida", "saida", "erro_freio") and flag in v.flags:
+                v.incluida = False
+        self._salvar_inclusao()
+        self._atualizar_lista_voltas()
+        self._atualizar_paineis()
+
+    def _marcar_pneu(self, composto: str):
+        """Rotula o composto das voltas selecionadas (um stint por composto).
+
+        Serve para o programa aprender quanto G lateral ESTE carro sustenta
+        nesta pista com cada pneu. É a única forma de separar Racing Hard de
+        Racing Soft num carro de corrida: a tabela genérica de aderência
+        responde "Racing Soft" para qualquer coisa acima de 1,40 G, e um GT3
+        passa de 2 G com qualquer composto.
+        """
+        if not self.sessao:
+            return
+        for iid in self.tree_voltas.selection():
+            v = self._volta_do_item(iid)
+            if v is not None:
+                v.pneu = composto
+        self._salvar_inclusao()
+        n = an.aprender_aderencia(self.sessao)
+        if n:
+            self.lbl_sessao.configure(
+                text="Referência de aderência atualizada (%d composto(s) "
+                     "para %s em %s)."
+                     % (n, self.sessao.car_name or "?",
+                        self.sessao.pista or self.sessao.pista_auto or "?"))
+        self._atualizar_lista_voltas()
+        self._atualizar_paineis()
+
+    def _abrir_stints(self):
+        """Mostra os jogos de pneus da sessão e deixa rotular cada um.
+
+        O programa acha os stints sozinho pela queda de temperatura (pneu novo
+        entra frio) e por parada de box. O palpite de composto sai da
+        aderência; rotular um stint ensina a referência deste carro nesta
+        pista, que é o que permite separar compostos de corrida depois.
+        """
+        if not self.sessao:
+            messagebox.showinfo("Stints", "Abra ou carregue uma sessão antes.")
+            return
+        itens = an.identificar_composto(self.sessao)
+        if not itens:
+            messagebox.showinfo("Stints",
+                                "Nenhum stint com voltas completas nesta sessão.")
+            return
+
+        jan = tk.Toplevel(self)
+        jan.title("Pneus por stint — %s" % (self.sessao.pista
+                                            or self.sessao.pista_auto or "sessão"))
+        jan.configure(bg=BG)
+        jan.geometry("880x%d" % min(700, 190 + 92 * len(itens)))
+
+        cab = "%s · %s" % (self.sessao.car_name or "carro não identificado",
+                           self.sessao.pista or self.sessao.pista_auto
+                           or "pista não identificada")
+        ttk.Label(jan, text=cab, font=("Segoe UI", 11, "bold")).pack(
+            anchor="w", padx=14, pady=(12, 2))
+        ttk.Label(jan, foreground=MUTED, wraplength=840, justify="left",
+                  text="Stints achados pela queda de temperatura dos pneus e "
+                       "pelas paradas de box. Rotule o composto de cada um: o "
+                       "programa guarda quanto G lateral este carro sustenta "
+                       "nesta pista com aquele pneu e usa isso nas próximas "
+                       "sessões."
+                  ).pack(anchor="w", padx=14, pady=(0, 10))
+
+        vars_ = []
+        for it in itens:
+            i = it["impressao"]
+            quadro = ttk.LabelFrame(
+                jan, text="Stint %d — %s (%d voltas)"
+                          % (it["n"], it.get("rotulo", ""), it["n_voltas"]))
+            quadro.pack(fill="x", padx=14, pady=5)
+
+            linha = "teto %.2f G · trabalho %.0f °C · pico %.0f °C · %s" % (
+                i["g_teto"], i["temp_trabalho"], i["temp_pico"],
+                ("ganhando ritmo ainda" if i.get("aquecendo")
+                 else "degradação %+.3f G/volta" % i["degradacao_g_por_volta"]))
+            ttk.Label(quadro, text=linha, foreground=MUTED).grid(
+                row=0, column=0, columnspan=3, sticky="w", padx=8, pady=(4, 0))
+
+            palpite = "palpite: %s (%s, %.0f%% de confiança)" % (
+                it["palpite"], it["base"], it["confianca"] * 100)
+            if it.get("relativo"):
+                palpite += " · " + it["relativo"]
+            ttk.Label(quadro, text=palpite, wraplength=820,
+                      justify="left").grid(row=1, column=0, columnspan=3,
+                                           sticky="w", padx=8)
+
+            ttk.Label(quadro, text="Pneu deste stint:").grid(
+                row=2, column=0, sticky="w", padx=8, pady=(4, 8))
+            var = tk.StringVar(value=it["rotulado"])
+            ttk.Combobox(quadro, textvariable=var, values=[""] + PNEUS,
+                         width=20, state="readonly").grid(row=2, column=1,
+                                                          sticky="w", pady=(4, 8))
+            if it["rotulado"]:
+                ttk.Label(quadro, text="já rotulado", foreground=GREEN).grid(
+                    row=2, column=2, sticky="w", padx=8)
+            vars_.append((it, var))
+
+        rodape = ttk.Frame(jan)
+        rodape.pack(fill="x", padx=14, pady=(8, 12))
+        aviso = ttk.Label(rodape, foreground=MUTED, wraplength=560,
+                          justify="left", text="")
+        aviso.pack(side="left")
+
+        def aplicar():
+            n_rot = 0
+            for it, var in vars_:
+                composto = var.get().strip()
+                # por posição, não por intervalo de número: o `lap_count`
+                # reinicia e o mesmo número aparece em stints diferentes
+                for pos in it.get("posicoes", []):
+                    if 0 <= pos < len(self.sessao.voltas):
+                        self.sessao.voltas[pos].pneu = composto
+                if composto:
+                    n_rot += 1
+            self._salvar_inclusao()
+            aprendidos = an.aprender_aderencia(self.sessao)
+            aviso.configure(
+                text="%d stint(s) rotulado(s); %d referência(s) de aderência "
+                     "guardada(s)." % (n_rot, aprendidos))
+            self._atualizar_lista_voltas()
+            self._atualizar_paineis()
+
+        ttk.Button(rodape, text="Fechar", command=jan.destroy).pack(side="right")
+        ttk.Button(rodape, text="Aplicar", command=aplicar).pack(side="right",
+                                                                 padx=(0, 8))
+
+    def _anotar_volta(self):
+        sel = self.tree_voltas.selection()
+        if not sel or not self.sessao:
+            return
+        v = self._volta_do_item(sel[0])
+        if v is None:
+            return
+        janela = tk.Toplevel(self)
+        janela.title("Anotação da volta %d" % v.numero)
+        janela.configure(bg=BG)
+        janela.geometry("520x150")
+        ttk.Label(janela, text="O que aconteceu nesta volta?").pack(
+            anchor="w", padx=12, pady=(12, 4))
+        var = tk.StringVar(value=v.nota)
+        ent = ttk.Entry(janela, textvariable=var, width=70)
+        ent.pack(fill="x", padx=12)
+        ent.focus_set()
+
+        def salvar():
+            v.nota = var.get().strip()
+            self._salvar_inclusao()
+            self._atualizar_lista_voltas()
+            janela.destroy()
+
+        ttk.Button(janela, text="Salvar", command=salvar).pack(pady=12)
+        ent.bind("<Return>", lambda _e: salvar())
+
+    def _marcar_boxes(self, sessao):
+        """Marca automaticamente as voltas com sinal de parada nos boxes."""
+        try:
+            for b in an.detectar_boxes(sessao):
+                v = b["lap"]
+                if "box" not in v.flags:
+                    v.flags.append("box")
+                    v.nota = (v.nota + " " if v.nota else "") + \
+                             "detectado: " + ", ".join(b["sinais"])
+                    v.incluida = False
+        except Exception:
+            _reg.exception("falha ao marcar voltas de box")
+
+    def _marcar_todas(self, valor: bool):
+        if not self.sessao:
+            return
+        for v in self.sessao.voltas:
+            if not v.parcial:
+                v.incluida = valor
+        self._salvar_inclusao()
+        self._atualizar_lista_voltas()
+        self._atualizar_paineis()
+
+    def _salvar_inclusao(self):
+        if self.sessao and self.sessao.caminho and os.path.exists(self.sessao.caminho):
+            ses.atualizar_voltas(self.sessao.caminho, self.sessao.voltas)
+
+    def _gerar_relatorio(self):
+        if not self.sessao:
+            messagebox.showinfo("Sem sessão",
+                                "Encerre uma sessão ou abra uma sessão salva.")
+            return
+        self.lbl_sessao.configure(text="Gerando o relatório em HTML...")
+        sessao = self.sessao
+
+        def trabalho():
+            try:
+                caminho = rep.gerar(sessao)
+            except Exception as exc:
+                _reg.exception("falha ao gerar o relatorio HTML")
+                self.after(0, lambda: self.lbl_sessao.configure(
+                    text="Falha ao gerar o relatório: %s" % exc))
+                return
+            self.after(0, lambda: self._relatorio_pronto(caminho))
+
+        threading.Thread(target=trabalho, daemon=True).start()
+
+    def _relatorio_pronto(self, caminho: str):
+        self.lbl_sessao.configure(text="Relatório gerado: %s" % caminho)
+        webbrowser.open("file://" + os.path.abspath(caminho))
+
+    def _abrir_sessao_salva(self):
+        sessoes = ses.listar_sessoes()
+        if not sessoes:
+            messagebox.showinfo("Nenhuma sessão", "Não há sessões gravadas ainda.")
+            return
+        janela = tk.Toplevel(self)
+        janela.title("Abrir sessão salva")
+        janela.configure(bg=BG)
+        janela.geometry("620x340")
+        lista = tk.Listbox(janela, bg=PANEL, fg=FG, selectbackground=BLUE,
+                           borderwidth=0, highlightthickness=0,
+                           font=("Consolas", 10))
+        lista.pack(fill="both", expand=True, padx=10, pady=10)
+        for s in sessoes:
+            lista.insert("end", "%s · %s · %s · %d voltas"
+                         % (s["criada_em"][:16].replace("T", " "),
+                            s["pista"] or "sem pista", s["car_name"] or "?",
+                            s["voltas"]))
+
+        def abrir():
+            sel = lista.curselection()
+            if not sel:
+                return
+            self.sessao = ses.carregar(sessoes[sel[0]]["caminho"])
+            self.var_pista.set(self.sessao.pista)
+            self.var_notas.set(self.sessao.notas)
+            self.lbl_sessao.configure(
+                text="Sessão carregada: %s · %d voltas"
+                     % (os.path.basename(self.sessao.caminho),
+                        len(self.sessao.voltas)))
+            self._atualizar_lista_voltas()
+            self._atualizar_paineis()
+            janela.destroy()
+
+        ttk.Button(janela, text="Abrir", command=abrir).pack(pady=(0, 12))
+        lista.bind("<Double-1>", lambda _e: abrir())
+
+    def _build_all_fields(self, root):
+        top = ttk.Frame(root)
+        top.pack(fill="x", pady=(0, 6))
+        self.lbl_fields_info = ttk.Label(top, text="Aguardando pacotes...",
+                                         foreground=MUTED)
+        self.lbl_fields_info.pack(side="left")
+        ttk.Button(top, text="Exportar pacote atual (JSON)",
+                   command=self._export_json).pack(side="right")
+
+        cols = ("valor", "unidade", "offset", "obs")
+        self.tree = ttk.Treeview(root, columns=cols, show="tree headings")
+        self.tree.heading("#0", text="Campo")
+        self.tree.column("#0", width=300, anchor="w")
+        for col, text, width, anchor in (("valor", "Valor", 260, "w"),
+                                         ("unidade", "Unidade", 90, "w"),
+                                         ("offset", "Offset", 80, "w"),
+                                         ("obs", "Observação", 320, "w")):
+            self.tree.heading(col, text=text)
+            self.tree.column(col, width=width, anchor=anchor)
+        vs = ttk.Scrollbar(root, orient="vertical", command=self.tree.yview)
+        self.tree.configure(yscrollcommand=vs.set)
+        self.tree.pack(side="left", fill="both", expand=True)
+        vs.pack(side="right", fill="y")
+        self.tree.tag_configure("group", background=PANEL2, foreground=YELLOW)
+        self.tree.tag_configure("derived", foreground=BLUE)
+
+    def _build_raw(self, root):
+        info = ttk.Frame(root)
+        info.pack(fill="x", pady=(0, 6))
+        self.lbl_raw_info = ttk.Label(info, text="", foreground=MUTED,
+                                      font=("Consolas", 9))
+        self.lbl_raw_info.pack(side="left")
+        self.txt_raw = tk.Text(root, bg=PANEL, fg=FG, insertbackground=FG,
+                               font=("Consolas", 9), borderwidth=0,
+                               highlightthickness=0, wrap="none")
+        vs = ttk.Scrollbar(root, orient="vertical", command=self.txt_raw.yview)
+        self.txt_raw.configure(yscrollcommand=vs.set)
+        self.txt_raw.pack(side="left", fill="both", expand=True)
+        vs.pack(side="right", fill="y")
+
+    def _build_statusbar(self):
+        bar = ttk.Frame(self, padding=(10, 4))
+        bar.pack(fill="x")
+        self.lbl_status = ttk.Label(bar, text="Pronto.", foreground=MUTED,
+                                    font=("Consolas", 9))
+        self.lbl_status.pack(side="left")
+        self.lbl_backend = ttk.Label(
+            bar, foreground=MUTED, font=("Consolas", 9),
+            text="Salsa20: %s  |  UDP %d/%d  |  %d carros na base"
+                 % (proto.SALSA20_BACKEND, proto.TELEMETRY_PORT, proto.HEARTBEAT_PORT,
+                    cars.count()))
+        self.lbl_backend.pack(side="right")
+        # Um registro que só existe no disco não serve a quem não sabe que
+        # ele existe: o botão é o que transforma o log em algo usável.
+        if log.ativo():
+            ttk.Button(bar, text="Log", width=5,
+                       command=self._mostrar_log).pack(side="right", padx=(0, 10))
+
+    def _mostrar_log(self):
+        """Últimas linhas do registro, com o caminho do arquivo."""
+        jan = tk.Toplevel(self)
+        jan.title("Registro de execução — %s" % log.caminho())
+        jan.geometry("980x560")
+        jan.configure(bg=BG)
+
+        # O rodapé vai primeiro: o Text abaixo leva expand=True e, empacotado
+        # antes, tomaria a altura toda e empurraria os botões para fora.
+        rod = ttk.Frame(jan, padding=(8, 6))
+        rod.pack(side="bottom", fill="x")
+
+        txt = tk.Text(jan, bg=PANEL, fg=FG, insertbackground=FG,
+                      font=("Consolas", 9), wrap="none", relief="flat")
+        rol = ttk.Scrollbar(jan, orient="vertical", command=txt.yview)
+        txt.configure(yscrollcommand=rol.set)
+        rol.pack(side="right", fill="y")
+        txt.pack(side="left", fill="both", expand=True, padx=8, pady=8)
+
+        def recarregar():
+            txt.delete("1.0", "end")
+            txt.insert("1.0", log.ler_recente(400))
+            txt.see("end")
+
+        recarregar()
+        ttk.Button(rod, text="Abrir a pasta",
+                   command=lambda: webbrowser.open(log.DIR_LOGS)).pack(side="left")
+        ttk.Button(rod, text="Atualizar",
+                   command=recarregar).pack(side="left", padx=6)
+
+    # ----------------------------------------------------------- conexao
+    def _toggle_connection(self):
+        if self.client:
+            self.client.stop()
+            self.client = None
+            self.btn_conn.configure(text="Conectar")
+            self.lbl_state.configure(text="● parado", foreground=MUTED)
+            return
+
+        ip = self.var_ip.get().strip()
+        if not ip:
+            messagebox.showwarning("IP obrigatório",
+                                   "Informe o IP do PlayStation na mesma rede.")
+            return
+        save_config({"ip": ip, "packet_type": self.var_type.get()})
+        self.client = GT7Client(ip, packet_type=self.var_type.get(),
+                                on_packet=self._on_packet)
+        self.client.start()
+        self.btn_conn.configure(text="Desconectar")
+
+    def _trocar_tipo(self, _evento=None) -> None:
+        """Aplica o tipo escolhido na hora, sem precisar reconectar."""
+        tipo = self.var_type.get()
+        save_config({"packet_type": tipo})
+        if self.client is None:
+            return
+        self.client.definir_tipo(tipo)
+        if tipo == "auto":
+            self._avisar("procurando o formato que o console responde...")
+        else:
+            self._avisar("pedindo pacote %s — se nada chegar em alguns "
+                         "segundos, o console não envia esse formato agora "
+                         "(em replay só vêm A e B)." % tipo)
+
+    def _avisar(self, texto: str) -> None:
+        rot = getattr(self, "lbl_status_tipo", None)
+        if rot is not None:
+            rot.configure(text=texto)
+
+    def _on_packet(self, data: Dict[str, Any]) -> None:
+        """Chamado na thread de rede: alimenta a sessão e o CSV."""
+        rec = self.recorder
+        if rec is not None:
+            rec.alimentar(data)
+        if self._csv_writer is None:
+            return
+        with self._csv_lock:
+            if self._csv_writer is None:
+                return
+            self._csv_writer.writerow([
+                data.get(k) if not isinstance(data.get(k), (bytes, bytearray))
+                else data[k].hex() for k in self._csv_fields
+            ])
+            self._csv_rows += 1
+
+    # ------------------------------------------------------------- gravacao
+    def _toggle_record(self):
+        if self.var_record.get():
+            if not self.client or not self.client.latest:
+                self.var_record.set(False)
+                messagebox.showinfo("Sem dados",
+                                    "Conecte e receba ao menos um pacote antes de gravar.")
+                return
+            data = self.client.latest
+            os.makedirs(SESSION_DIR, exist_ok=True)
+            path = os.path.join(
+                SESSION_DIR,
+                "sessao_%s.csv" % datetime.now().strftime("%Y%m%d_%H%M%S"))
+            fields = [f.name for f in proto.LAYOUTS[data["packet_type"]]]
+            fields += [k for k in sorted(data) if k not in fields
+                       and k not in ("flags_decoded",)]
+            with self._csv_lock:
+                self._csv_file = open(path, "w", newline="", encoding="utf-8")
+                self._csv_writer = csv.writer(self._csv_file, delimiter=";")
+                self._csv_writer.writerow(fields)
+                self._csv_fields = fields
+                self._csv_rows = 0
+            self._csv_path = path
+            self.lbl_status.configure(text="Gravando em %s" % path)
+        else:
+            with self._csv_lock:
+                writer, fh = self._csv_writer, self._csv_file
+                self._csv_writer = None
+                self._csv_file = None
+            if fh:
+                fh.close()
+                self.lbl_status.configure(
+                    text="Gravação encerrada: %d linhas em %s"
+                         % (self._csv_rows, getattr(self, "_csv_path", "?")))
+
+    def _export_json(self):
+        if not self.client or not self.client.latest:
+            messagebox.showinfo("Sem dados", "Nenhum pacote recebido ainda.")
+            return
+        data = dict(self.client.latest)
+        for k, v in list(data.items()):
+            if isinstance(v, (bytes, bytearray)):
+                data[k] = v.hex()
+        os.makedirs(SESSION_DIR, exist_ok=True)
+        path = os.path.join(SESSION_DIR,
+                            "pacote_%s.json" % datetime.now().strftime("%Y%m%d_%H%M%S"))
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump(data, fh, indent=2, ensure_ascii=False)
+        self.lbl_status.configure(text="Pacote exportado para %s" % path)
+
+    # ------------------------------------------------------------ atualizacao
+    def _tick(self):
+        try:
+            self._update()
+        except Exception as exc:  # nunca deixa a UI morrer
+            self.lbl_status.configure(text="Erro na UI: %s: %s"
+                                           % (type(exc).__name__, exc))
+            # Limitado: o tick roda 20x por segundo e um erro em _update
+            # costuma repetir em todos eles.
+            log.limitar(_reg, "monitor.tick", logging.ERROR,
+                        "erro no ciclo da interface: %s: %s\n%s",
+                        type(exc).__name__, exc, traceback.format_exc())
+        self.after(int(1000 / UI_HZ), self._tick)
+
+    def _update(self):
+        if not self.client:
+            return
+        snap = self.client.snapshot()
+
+        state = snap["state"]
+        colors = {"conectado": GREEN, "aguardando": YELLOW, "sem dados": YELLOW,
+                  "erro": RED, "parado": MUTED}
+        extra = ""
+        if snap["detected_type"]:
+            extra = "  pacote %s (%d B)" % (snap["detected_type"],
+                                            proto.TYPE_TO_SIZE[snap["detected_type"]])
+        self.lbl_state.configure(text="● %s%s" % (state, extra),
+                                 foreground=colors.get(state, MUTED))
+        self.lbl_status.configure(
+            text="recebidos %d | decodificados %d | perdidos %d | erros %d | "
+                 "heartbeats %d ('%s') | %.1f Hz%s"
+                 % (snap["packets_received"], snap["packets_decoded"],
+                    snap["packets_lost"], snap["decode_errors"],
+                    snap["heartbeats_sent"], snap["heartbeat_char"], snap["rate"],
+                    ("  |  " + snap["last_error"]) if snap["last_error"] else ""))
+
+        if self.recorder and not self.recorder.ativo and self.recorder.concluido:
+            self._toggle_sessao()          # volta única: fecha sozinho
+        elif self.recorder and self.recorder.ativo:
+            r = self.recorder.resumo()
+            self.lbl_sessao.configure(
+                text="GRAVANDO · volta %s · %d voltas fechadas · %.0f m nesta volta"
+                     % (r["volta_atual"] if r["volta_atual"] else "-",
+                        r["voltas"], r["dist_atual"]),
+                foreground=GREEN)
+
+        data = snap["data"]
+        if not data or self.var_freeze.get():
+            return
+
+        self._update_dashboard(data)
+        self._update_tree(data)
+        now = time.monotonic()
+        if now - self._last_raw_update > 0.5:
+            self._last_raw_update = now
+            self._update_raw(snap)
+
+    def _update_dashboard(self, d: Dict[str, Any]):
+        self.lbl_speed.configure(text="%.0f" % d["speed_kmh"])
+        gear = d["current_gear"]
+        self.lbl_gear.configure(text="N" if gear == 0 else ("R" if gear == 15 else str(gear)))
+        self.rpm_bar.set(d["engine_rpm"], d["rpm_alert_min"], d["rpm_alert_max"])
+        self.lbl_rpm_info.configure(
+            text="alerta %d rpm · limitador %d rpm · marcha sugerida %s · "
+                 "vel. máx. calculada %d km/h"
+                 % (d["rpm_alert_min"], d["rpm_alert_max"],
+                    "-" if d["suggested_gear"] in (0, 15) else d["suggested_gear"],
+                    d["calc_max_speed"]))
+
+        self.bar_thr.set(d["throttle_pct"], "%.0f%%" % d["throttle_pct"])
+        self.bar_brk.set(d["brake_pct"], "%.0f%%" % d["brake_pct"])
+        self.bar_clu.set(d["clutch"] * 100, "%.0f%%" % (d["clutch"] * 100))
+
+        self.race_labels["lap"].configure(
+            text="%d / %s" % (d["lap_count"],
+                              d["total_laps"] if d["total_laps"] > 0 else "-"))
+        self.race_labels["cur"].configure(text=d.get("current_lap_str", "n/d (pacote C)"))
+        self.race_labels["last"].configure(text=d["last_lap_str"])
+        self.race_labels["best"].configure(text=d["best_lap_str"])
+        self.race_labels["pos"].configure(
+            text="%s / %s" % (d["race_start_position"], d["pre_race_num_cars"]))
+        self.race_labels["tod"].configure(text=d["time_of_day_str"])
+
+        self.eng_labels["fuel"].configure(
+            text="%.1f L de %.0f L (%.0f%%)" % (d["fuel_level"], d["fuel_capacity"],
+                                                d["fuel_pct"]))
+        self.eng_labels["boost"].configure(text="%.1f kPa" % d["boost_kpa"])
+        self.eng_labels["oilp"].configure(text="%.2f bar" % d["oil_pressure"])
+        self.eng_labels["oilt"].configure(text="%.1f °C" % d["oil_temp"])
+        self.eng_labels["watt"].configure(text="%.1f °C" % d["water_temp"])
+        self.eng_labels["ride"].configure(text="%.1f mm" % d["ride_height_mm"])
+        self.eng_labels["power"].configure(text=d["powertrain"])
+        self.eng_labels["car"].configure(text=d["car_name"])
+        self.eng_labels["cat"].configure(
+            text="%s (id %d)" % (d.get("car_category_str", "-") or "-", d["car_code"]))
+
+        for name, on in d["flags_decoded"].items():
+            led = self.leds.get(name)
+            if led:
+                color = RED if name in ("rev_limiter_alert", "paused") else GREEN
+                led.set(on, color)
+
+        surfaces = d.get("surface_type_str", "")
+        for i, w in enumerate(("fl", "fr", "rl", "rr")):
+            cells = self.tyre_labels[w]
+            temp = d["tyre_temp_" + w]
+            cells[0].configure(text="%.1f" % temp,
+                               foreground=RED if temp > 100 else (
+                                   YELLOW if temp > 90 else FG))
+            cells[1].configure(text="%.1f" % d["tyre_speed_%s_kmh" % w])
+            slip = d["slip_ratio_%s" % w]
+            cells[2].configure(text="%.3f" % slip,
+                               foreground=YELLOW if abs(slip - 1) > 0.08 else FG)
+            cells[3].configure(text="%.1f" % (d["susp_height_" + w] * 1000))
+            cells[4].configure(text="%.3f" % d["tyre_radius_" + w])
+            cells[5].configure(text=surfaces[i] if i < len(surfaces) else "-")
+
+    def _update_tree(self, d: Dict[str, Any]):
+        ptype = d["packet_type"]
+        if ptype != self._tree_type:
+            self._rebuild_tree(ptype)
+        offsets = proto.FIELD_OFFSETS[ptype]
+        for name, iid in self._rows.items():
+            if name in offsets:
+                field = proto.FIELD_BY_NAME[name]
+                txt = format_value(field, d[name])
+            else:  # campo derivado
+                val = d.get(name)
+                txt = ("%.4f" % val) if isinstance(val, float) else str(val)
+            if self._row_cache.get(name) != txt:
+                self._row_cache[name] = txt
+                self.tree.set(iid, "valor", txt)
+
+    def _rebuild_tree(self, ptype: str):
+        self.tree.delete(*self.tree.get_children())
+        self._rows.clear()
+        self._row_cache.clear()
+        self._tree_type = ptype
+        offsets = proto.FIELD_OFFSETS[ptype]
+        fields = proto.LAYOUTS[ptype]
+
+        by_group: Dict[str, list] = {}
+        for f in fields:
+            by_group.setdefault(f.group, []).append(f)
+
+        for group in proto.GROUP_ORDER:
+            if group not in by_group:
+                continue
+            gid = self.tree.insert("", "end", text=group, open=True, tags=("group",))
+            for f in by_group[group]:
+                iid = self.tree.insert(gid, "end", text="  " + f.label,
+                                       values=("", f.unit,
+                                               "0x%03X" % offsets[f.name], f.note))
+                self._rows[f.name] = iid
+
+        derived = [
+            ("speed_kmh", "Velocidade (calc.)", "km/h"),
+            ("current_gear", "Marcha atual (calc.)", ""),
+            ("suggested_gear", "Marcha sugerida (calc.)", ""),
+            ("throttle_pct", "Acelerador (calc.)", "%"),
+            ("brake_pct", "Freio (calc.)", "%"),
+            ("boost_kpa", "Turbo (calc.)", "kPa"),
+            ("ride_height_mm", "Altura (calc.)", "mm"),
+            ("fuel_pct", "Combustível (calc.)", "%"),
+            ("powertrain", "Tipo de propulsão (calc.)", ""),
+            ("car_name", "Nome do carro (base local)", ""),
+            ("car_maker", "Fabricante (base local)", ""),
+            ("best_lap_str", "Melhor volta (calc.)", ""),
+            ("last_lap_str", "Última volta (calc.)", ""),
+            ("time_of_day_str", "Hora na pista (calc.)", ""),
+        ]
+        for w in ("fl", "fr", "rl", "rr"):
+            derived.append(("tyre_speed_%s_kmh" % w,
+                            "Vel. superfície pneu %s (calc.)" % w.upper(), "km/h"))
+            derived.append(("slip_ratio_%s" % w,
+                            "Slip ratio %s (calc.)" % w.upper(), ""))
+        gid = self.tree.insert("", "end", text="Valores calculados", open=True,
+                               tags=("group",))
+        for name, label, unit in derived:
+            iid = self.tree.insert(gid, "end", text="  " + label,
+                                   values=("", unit, "-", "derivado"),
+                                   tags=("derived",))
+            self._rows[name] = iid
+
+        self.lbl_fields_info.configure(
+            text="Pacote %s: %d campos do protocolo + %d valores calculados"
+                 % (ptype, len(fields), len(derived)))
+
+    def _update_raw(self, snap: Dict[str, Any]):
+        raw, plain = snap["raw"], snap["plain"]
+        if not raw or not plain:
+            return
+        self.lbl_raw_info.configure(
+            text="tipo %s | %d bytes | id %d | magic 0x%08X"
+                 % (snap["detected_type"], len(raw), snap["data"]["packet_id"],
+                    snap["data"]["magic"] & 0xFFFFFFFF))
+        view = self.txt_raw.yview()
+        self.txt_raw.delete("1.0", "end")
+        self.txt_raw.insert("end", "PACOTE CIFRADO (como chega do console)\n")
+        self.txt_raw.insert("end", hexdump(raw) + "\n\n")
+        self.txt_raw.insert("end", "PACOTE DECIFRADO (Salsa20)\n")
+        self.txt_raw.insert("end", hexdump(plain))
+        self.txt_raw.yview_moveto(view[0])
+
+    def _on_close(self):
+        _reg.info("encerrando o programa")
+        if self.client:
+            self.client.stop()
+        if self._csv_file:
+            self._csv_file.close()
+        self.destroy()
+
+
+def hexdump(data: bytes, width: int = 16) -> str:
+    lines = []
+    for off in range(0, len(data), width):
+        chunk = data[off:off + width]
+        hexpart = " ".join("%02X" % b for b in chunk).ljust(width * 3 - 1)
+        text = "".join(chr(b) if 32 <= b < 127 else "." for b in chunk)
+        lines.append("%04X  %s  |%s|" % (off, hexpart, text))
+    return "\n".join(lines)
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="Monitor de telemetria do GT7")
+    ap.add_argument("--ip", default="", help="IP do PlayStation")
+    ap.add_argument("--type", default="", choices=["", "auto", "A", "B", "~", "C"],
+                    help="tipo de pacote (padrao: auto)")
+    ap.add_argument("--connect", action="store_true",
+                    help="conecta automaticamente ao abrir")
+    ap.add_argument("--verboso", action="store_true",
+                    help="alem do arquivo, mostra o registro no terminal")
+    args = ap.parse_args()
+
+    caminho_log = log.configurar("monitor", console=args.verboso)
+    if caminho_log:
+        _reg.info("registro em %s", caminho_log)
+
+    app = App(ip=args.ip, ptype=args.type or "auto")
+    if args.connect and app.var_ip.get().strip():
+        app.after(300, app._toggle_connection)
+    app.mainloop()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

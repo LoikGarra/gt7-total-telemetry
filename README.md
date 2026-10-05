@@ -1,0 +1,854 @@
+# Telemetria GT7 (PS5/PS4)
+
+Captura, grava e analisa a telemetria que o Gran Turismo 7 transmite por UDP:
+monitor ao vivo, sessões com escolha de voltas e relatório HTML com mapa do
+traçado e análise térmica dos pneus ponto a ponto da volta.
+
+---
+
+## Como o protocolo funciona
+
+| Item | Valor |
+|---|---|
+| Porta do heartbeat (PC → console) | UDP **33739** |
+| Porta da telemetria (console → PC) | UDP **33740** |
+| Taxa | 60 Hz |
+| Cifra | Salsa20, chave = 32 primeiros bytes de `Simulator Interface Packet GT7 ver 0.0` |
+| Nonce | `iv1` = uint32 LE em `0x40` **do pacote cifrado**; `iv2 = iv1 XOR const`; nonce = `iv2`(LE) + `iv1`(LE) |
+| Validação | após decifrar, os 4 primeiros bytes valem `0x47375330` (`"0S7G"`) |
+
+O console só transmite depois de receber um heartbeat, e para de transmitir se
+ficar ~1000 pacotes (~16 s) sem receber outro. O cliente aqui reenvia a cada
+100 pacotes ou a cada 2 s.
+
+### Tipos de pacote
+
+O byte enviado no heartbeat escolhe o formato. O tipo recebido é identificado
+pelo tamanho do datagrama:
+
+| Heartbeat | Tamanho | Constante XOR do IV | O que acrescenta |
+|---|---|---|---|
+| `A` | 296 B | `0xDEADBEAF` | formato original |
+| `B` | 316 B | `0xDEADBEEF` | rotação e velocidade angular do volante, sway/heave/surge (update 1.42) |
+| `~` | 344 B | `0x55FABB4F` | acelerador/freio filtrados, torque vetorial por roda, energia recuperada (update 1.42) |
+| `C` | 368 B | `0xDEADBEEF` | tipo de piso por pneu, tempo da volta atual em ms, ângulo das rodas, entre-eixos (update ~1.68) |
+
+O modo `auto` tenta `C → ~ → B → A` até algum funcionar e depois trava no que
+respondeu — assim funciona em qualquer versão do jogo.
+
+---
+
+## Instalação
+
+Requer apenas Python 3.9+ (tkinter já vem com o instalador oficial do Windows).
+
+```bash
+pip install -r requirements.txt
+```
+
+O `pycryptodome` é **opcional**: sem ele o projeto usa a implementação
+Salsa20 pura em Python incluída em `gt7/salsa20.py` (validada byte a byte
+contra o pycryptodome). A barra de status mostra qual backend está em uso.
+
+---
+
+## Uso
+
+### 1. Testar sem o console (simulador)
+
+Em um terminal:
+
+```bash
+python gt7_simulator.py
+```
+
+Em outro:
+
+```bash
+python gt7_monitor.py --ip 127.0.0.1 --connect
+```
+
+#### Escolher a pista
+
+```bash
+python gt7_simulator.py --listar-pistas
+```
+
+Três origens, em ordem de fidelidade:
+
+**Traçado real, das suas sessões.** A telemetria do GT7 traz a posição do
+carro, então uma volta que você gravou *é* o desenho da pista — forma,
+comprimento, curvas e elevação, tudo certo.
+
+```bash
+python gt7_simulator.py --pista "Autopolis"
+```
+
+Também aceita o caminho de um `.db` direto. Só existe para pista que você já
+dirigiu.
+
+**Catálogo — os 122 circuitos do jogo.** O `course.csv` traz comprimento,
+número de curvas, reta mais longa e desnível, mas **nenhuma geometria**. O
+programa monta um traçado pelo perfil de curvatura (retas e arcos) que bate
+com esses quatro números: Suzuka sai com 5757 m, 19 curvas e reta de 1107 m
+contra 5807/20/1200 do catálogo. **O mapa não vai parecer o circuito real** —
+serve para exercitar a identificação automática, não para reconhecer o
+desenho.
+
+```bash
+python gt7_simulator.py --pista "Suzuka"
+```
+
+**Sintético.** Sem `--pista`, o circuito paramétrico de sempre, dimensionado
+por `--comprimento` e `--elevacao`.
+
+#### Simular cada recurso do monitor
+
+O padrão roda um carro limpo em círculos, o que exercita captura, mapa e
+gráficos — mas deixa de fora quase tudo que é interessante analisar. Os
+parâmetros abaixo produzem os eventos que cada recurso do monitor procura:
+
+| Para testar | Use |
+|---|---|
+| Comparação de voltas, consistência, volta teórica | `--consistencia 1.4` |
+| Voltas com erro pontual (cauda da distribuição) | `--erros 0.5` |
+| Detecção de paradas nos boxes | `--boxes 3` |
+| Saída de pista e limites do traçado | `--saidas 0.3` |
+| Sub/sobre-esterço | `--balanco 0.3` (ou `-0.3`) |
+| Térmica e degradação ao longo do stint | `--degradacao 2.5` |
+| Volta parcial / contador reiniciando | `--reinicia-voltas 4` |
+| Identificação de pista | `--comprimento 4600 --elevacao 40` |
+| Carro e categoria no relatório | `--carro 1905 --categoria Gr.3` |
+
+Sessão completa, com tudo ligado e repetível:
+
+```bash
+python gt7_simulator.py --comprimento 2600 --elevacao 35 --variacao 1.4 --degradacao 2.5 --boxes 3 --saidas 0.3 --balanco 0.25 --semente 11
+```
+
+`--semente` fixa o sorteio: a mesma linha de comando gera a mesma sessão, o
+que serve para comparar o comportamento do monitor antes e depois de uma
+mudança. `--voltas N` encerra sozinho depois de N voltas.
+
+#### Como a variabilidade é sorteada
+
+Um piloto varia em três escalas, e o simulador sorteia as três:
+
+- **`--variacao`** desloca a volta inteira (pneu, combustível, concentração);
+- **`--consistencia`** dá a cada curva uma execução própria — é o que faz um
+  setor ganhar enquanto outro perde;
+- **`--erros`** sorteia um erro pontual numa tabela com peso: erro de freio
+  (50%), abrir a curva (28%), travar a roda (15%), escapada (7%), cada um com
+  sua faixa de perda.
+
+**Só o `--variacao` não basta**, e isso se mede: com um multiplicador único
+por volta, todos os micro-setores variam na mesma proporção e no mesmo
+sentido — `+0,12 +0,22 +0,15`, nenhum setor ganha nunca. Com a execução por
+curva e a tabela de erros sai `-0,02 +3,10 +0,17`: um setor ganha, o erro fica
+concentrado onde aconteceu, e a volta ruim vira um ponto fora da curva
+(46,2 s contra 43,0-43,6 s) em vez de mais uma amostra de uma gaussiana. A
+consistência do relatório só significa alguma coisa medindo uma distribuição
+com essa forma.
+
+Os dados são inventados: servem para exercitar a interface, nunca para tirar
+conclusão de pilotagem.
+
+### 2. Capturar do PlayStation de verdade
+
+Descubra o IP do console em **Definições → Rede → Ver estado da ligação**.
+PS5 e PC precisam estar na mesma rede.
+
+```bash
+python gt7_monitor.py --ip 192.168.0.10
+```
+
+Clique em **Conectar**. A telemetria só é transmitida quando o jogo está em
+uma sessão de pista (corrida, treino livre, time trial) — no menu não vem nada.
+
+### 3. Terminal, sem interface gráfica
+
+```bash
+python gt7_console.py 192.168.0.10                  # linha de status ao vivo
+python gt7_console.py 192.168.0.10 --dump           # imprime TODOS os campos e sai
+python gt7_console.py 192.168.0.10 --csv sessao.csv # grava tudo em CSV
+```
+
+---
+
+## A interface
+
+| Aba | Para que serve |
+|---|---|
+| **Painel** | leitura ao vivo: velocidade, RPM com zona de alerta, marcha, pedais, corrida, motor, flags, pneus e nome do carro |
+| **Sessão** | abre e fecha sessões, escolhe quais voltas entram no relatório, importa e exporta |
+| **Relatório** | o relatório da sessão inteira, desenhado aqui dentro — sem abrir HTML |
+| **Voltas** | relatório de uma volta específica, escolhida num seletor |
+| **Comparar** | duas **voltas** sobrepostas — da mesma sessão ou de sessões diferentes — com delta acumulado e comentário opcional da IA |
+| **Todos os campos** | os 102 campos do protocolo com offset, unidade e observação |
+| **Bruto / hex** | hex dump do pacote cifrado e do decifrado lado a lado |
+
+Controles: **Congelar tela** pausa a atualização para inspecionar valores;
+**Gravar CSV** salva todos os pacotes em `sessoes/`; **Exportar pacote atual
+(JSON)** salva um pacote inteiro para conferência.
+
+A barra inferior mostra pacotes recebidos, decodificados, perdidos (por lacuna
+no `packet_id`), erros de decodificação, heartbeats enviados e a taxa em Hz.
+
+---
+
+## Sessões e relatório
+
+Uma **sessão** é um bloco de pilotagem que você abre e fecha. O programa parte a
+telemetria em voltas sozinho (pelo campo `lap_count`) e você marca, volta a
+volta, quais entram no relatório — dando duplo clique na volta para alternar.
+A volta de saída e a de entrada nos boxes entram como **parciais** e já ficam
+fora por padrão.
+
+Antes de abrir a sessão, informe **pista** e **composto de pneu**: nenhum dos
+dois vem no protocolo (o Nenkai procurou um ID de pista e não achou). O carro,
+esse sim, é identificado sozinho pelo `car_code`.
+
+Cada sessão vira um SQLite em `sessoes/`, com 38 canais por amostra a 60 Hz.
+
+O relatório vive **dentro do programa**, nas abas Relatório, Voltas e Comparar.
+O HTML continua disponível para compartilhar, pelo botão **Relatório em HTML**
+ou pelo terminal:
+
+```bash
+python gt7_relatorio.py --listar               # lista as sessões gravadas
+python gt7_relatorio.py                        # relatório da mais recente
+python gt7_relatorio.py --excluir 1 7 --abrir  # tira voltas e abre no navegador
+```
+
+### Voltas que o programa tira sozinho
+
+Duas situações põem no relatório uma volta que não deveria estar lá, e as duas
+enganam porque a distância parece normal:
+
+- **Gravação incompleta.** Você aperta gravar com o carro já rodando: o jogo
+  informa o tempo cheio da volta, mas faltam os primeiros segundos de
+  telemetria. Toda sessão real aqui tinha isso na primeira volta — numa delas
+  faltavam 6,1 s e 238 m. Analisar essa volta por distância compara pedaços
+  diferentes de pista.
+- **Volta sem tempo válido.** O jogo às vezes devolve `-1` no tempo. Sem tempo
+  não há o que comparar, e ela passava batido pelo corte das parciais porque
+  tinha 87% da distância típica.
+
+As duas saem do relatório marcadas como **gravação incompleta**, e o relatório
+diz quais foram e por quê. Para analisar mesmo assim, é só reincluir na aba
+Voltas.
+
+### Guardar e trocar sessões
+
+**Exportar** grava a sessão num arquivo `.gt7db` avulso, que você pode levar
+para outra máquina ou guardar; **Importar** traz um desses de volta. O que sai
+é o banco inteiro — todos os canais de todas as voltas, não um resumo.
+
+### Comparar duas voltas
+
+A comparação é **volta contra volta**, não sessão contra sessão. Você escolhe
+sessão + volta para A e para B; a lista de sessões de B é filtrada para a
+**mesma pista**, e escolher a mesma sessão nos dois lados compara duas voltas
+do mesmo stint (é o padrão: ele já sugere as duas melhores).
+
+Sai daí: tempo e diferença, tabela de setores com delta, **delta acumulado ao
+longo da volta** (subindo, A perde naquele trecho; descendo, ganha),
+velocidade, pedais e aceleração lateral sobrepostos, temperatura dos quatro
+pneus nas duas voltas e uma tabela de curvas com a diferença de ápice e de
+saída.
+
+### Marcar voltas com o que aconteceu
+
+Botão direito numa volta abre o menu de marcações: **parada nos boxes, batida,
+saída de pista, erro de frenagem, tráfego, volta de referência, outro
+problema** — e "Anotar..." para escrever o que houve. Marcar box, batida,
+saída ou erro de frenagem **tira a volta do relatório automaticamente**, para
+não sujar a média e a consistência. As marcações aparecem na tabela do
+relatório e vão junto no contexto da IA, que leva em conta o problema antes de
+atribuir a diferença à pilotagem.
+
+O programa também **detecta paradas nos boxes sozinho** ao encerrar a sessão,
+por três sinais independentes: combustível subindo (reabastecimento), trecho
+longo abaixo de 60 km/h (pit lane) e queda brusca e simultânea nas quatro
+temperaturas (troca de pneus). As voltas detectadas já saem marcadas.
+
+### Capturar uma volta só
+
+No seletor **Capturar** escolha "Uma volta só": a gravação encerra sozinha
+quando a primeira volta inteira fechar. É o modo para montar uma biblioteca de
+**voltas de referência** — inclusive capturando a telemetria de um replay de
+piloto rápido, marcando a volta como "volta de referência" e comparando a sua
+contra ela depois.
+
+> Atenção com replay: os pacotes `~` e `C` **não são transmitidos em replay**,
+> só `A` e `B`. Numa volta capturada assim você não terá tipo de piso, ângulo
+> de roda nem categoria do carro — o resto (traçado, velocidade, pedais,
+> temperatura de pneu) vem normal.
+
+### Comentário e análise da IA
+
+Na aba Comparar existe a caixa **"Comentário e análise da IA"**. Ela é
+**desligada por padrão** e só vale para comparação de voltas individuais:
+nada é enviado sem você marcar a caixa e clicar em Analisar.
+
+O que sai daqui é um **resumo numérico** da comparação — tempos por setor,
+velocidade em cada curva, zonas de frenagem, uso de pedais, temperatura dos
+pneus, marcações da volta — algumas centenas de números, nunca a telemetria
+bruta. O modelo responde com os pontos onde está a diferença de tempo, o que
+mudar, e se a temperatura do pneu está atrapalhando. Você pode escrever uma
+pergunta específica no campo ao lado.
+
+#### Quem paga a conta
+
+Há dois caminhos, e a diferença de cobrança é importante:
+
+| | assinatura | API |
+|---|---|---|
+| Como funciona | chama `claude -p`, o modo headless do Claude Code | SDK `anthropic` com `ANTHROPIC_API_KEY` |
+| Cobrança | **nenhuma avulsa** — consome a cota da sua assinatura Pro/Max | por token, em console.anthropic.com |
+| O que precisa | Claude Code instalado e logado | chave de API |
+| Modelo padrão | Sonnet 4.6 (poupa cota) | Opus 5 |
+
+A assinatura do claude.ai e a API são **contas separadas**: ter Pro não dá
+crédito de API, e vice-versa. Por isso o programa prefere a assinatura quando
+ela está disponível, e o seletor ao lado da caixa deixa você trocar quando os
+dois caminhos existem. Sem nenhum dos dois, a caixa avisa o que falta e o
+resto do programa funciona igual.
+
+Automatizar a *janela* do app desktop — abrir uma conversa, colar o prompt,
+ler a resposta da tela — não é uma opção aqui: os termos de uso proíbem acesso
+automatizado ao app, e seria frágil de qualquer jeito. O modo headless do CLI
+é o caminho suportado e chega no mesmo lugar, usando a mesma assinatura.
+
+#### Rápida ou aprofundada
+
+A caixa **aprofundada** solta o raciocínio do modelo. Medido nesta máquina,
+numa comparação real de duas voltas em Autopolis:
+
+| | tempo | tokens de raciocínio |
+|---|---|---|
+| padrão | ~25 s | 0 |
+| aprofundada | ~3 min | ~10.000 |
+
+As duas produzem análise útil e ancorada em número. A aprofundada enxerga
+mais detalhe — na volta de teste ela pegou uma frenagem espúria de 0,23 s aos
+1.940 m que a rápida não mencionou —, mas três minutos de espera não serve
+como padrão, então ela é opt-in.
+
+> Se a análise estourar o tempo pela assinatura, a causa mais provável é cota
+> esgotada: o CLI não devolve erro nesse caso, ele espera a janela renovar em
+> silêncio. O programa avisa isso na mensagem.
+
+### O que o relatório traz
+
+- **Resumo**: melhor volta, volta teórica (melhor setor a setor), média,
+  consistência, velocidade máxima, distância, aceleração lateral máxima
+- **Volta a volta**: tempo, delta para a melhor, velocidades, % de acelerador
+  cheio, % de freio, saídas de pista e temperatura média dos quatro pneus
+- **Traçado**: mapa do circuito montado a partir das suas próprias voltas,
+  colorido por velocidade e por acelerador. A faixa cinza é a largura de pista
+  que você usou; círculos vermelhos marcam onde 2+ rodas saíram do asfalto —
+  detectado pelo `surfaceType` do pacote C, não estimado
+- **Térmica dos pneus** (abaixo)
+- **Melhor volta em detalhe**: velocidade, pedais e aceleração lateral
+- **Setores** e **curvas** detectadas por aceleração lateral sustentada
+
+### Aderência, balanço e motor (na aba Voltas)
+
+Três leituras que toda telemetria profissional traz e que valem por volta:
+
+**Diagrama G-G** — o círculo de aderência. Cada ponto é um instante da volta,
+lateral no eixo X e longitudinal no Y, com os eixos em escala igual (esticar um
+deles mentiria sobre a forma da nuvem). A borda é o limite do conjunto
+carro/pneu; buraco na borda é aderência que sobrou naquela direção. O programa
+fatia o círculo em 16 direções e diz em quantas você chegou perto do limite —
+na sessão de Autopolis deu 69%, com envelope de 2,24 G.
+
+> O simulador emitia o `sway` com o **sinal trocado** em relação ao jogo real
+> — no GT7 ele é oposto à guinada e ao volante (medido: −0,94 e −0,85), e o
+> simulador usava o mesmo sinal dos dois. Qualquer análise de balanço validada
+> só contra o simulador sairia invertida no jogo de verdade. Corrigido; as
+> quatro correlações agora batem. **Sessões de simulador gravadas antes disso
+> mostram balanço sem sentido** (dava +32 °/s de sobre-esterço) — regrave se
+> for usá-las.
+
+**Sub e sobre-esterço** — em regime permanente a aceleração lateral é
+`V · ψ̇`, então a guinada que a trajetória exige é `a_lat/V`. Sobrando guinada
+o carro gira mais que a curva que descreve (sobre-esterço); faltando, é
+sub-esterço. Não precisa saber entre-eixos nem massa, só dos canais que o jogo
+manda — e conferiu na sua telemetria com correlação de 0,98 entre a guinada
+real e a calculada.
+
+**Motor e transmissão** — histograma de rotação e, por marcha, quanto tempo,
+que faixa de rotação e que velocidade máxima. Marcha que nunca sobe de rotação
+está longa; marcha presa no topo está curta. O eixo do histograma começa na
+menor rotação vista com o carro andando, não em zero: um GT3 nunca desce de
+~54% do corte, e com o eixo em zero metade das barras saía vazia.
+
+### Micro-setores: onde o tempo foi embora
+
+Três setores de distância igual escondem o essencial — um setor de 1,5 km com
+seis curvas vira um número só. Os micro-setores ancoram um trecho em cada
+curva, do meio de uma reta ao meio da seguinte.
+
+Na comparação de duas voltas as fronteiras são **as mesmas para as duas**, o
+que é o detalhe que faz a conta fechar: deixar cada volta achar as próprias
+curvas produz 16 trechos numa e 15 na outra, os trechos deixam de representar
+o mesmo pedaço de pista e os deltas viram ficção (chegaram a somar −5,8 s numa
+diferença real de −0,27 s). Com fronteiras compartilhadas a soma dos deltas
+fecha com a diferença da volta dentro de 6 ms — que é a resolução de 60 Hz.
+
+### Térmica dos pneus
+
+O recurso principal. Além do gráfico de temperatura no tempo que todo mundo tem,
+o relatório mostra:
+
+- **Quatro mapas do circuito**, um por pneu, com o traçado colorido pela
+  temperatura naquele ponto — escala comum aos quatro, então dá para comparar
+  um pneu com o outro de relance
+- **Evolução da mínima e da máxima de cada pneu volta a volta**, em gráficos
+  separados com escala comum, mais a **amplitude dentro da volta** (máx − mín)
+  e a tendência da primeira à última volta
+- **Temperatura por ponto da volta**, média das voltas incluídas
+- **Assimetria térmica ao longo da volta**: esquerda − direita e dianteira −
+  traseira, que aponta quais curvas castigam qual canto do carro
+- **Evolução na sessão**: temperatura média de cada pneu volta a volta
+- **Tabela de picos**: onde cada pneu atinge o máximo, em metros e em % da volta
+
+Uma sessão de exemplo (dados sintéticos do simulador) já vem em `sessoes/` para
+você abrir o relatório antes mesmo de rodar no console.
+
+---
+
+## Estrutura
+
+```
+gt7/
+  protocol.py       layout binário declarativo, decifragem Salsa20, parsing
+  salsa20.py        Salsa20 puro em Python (fallback sem dependências)
+  client.py         thread UDP: heartbeat, recepção, decodificação, estatísticas
+  log.py            registro de execução em arquivo, com limite de repetição
+  cars.py           traduz o car_code para o nome do carro
+  session.py        sessões, voltas, marcações, SQLite, importar/exportar
+  estrategia.py     modelo de pneu, enumeração e Monte Carlo de estratégias
+  trackgen.py       traçados do simulador: reais, do catálogo ou sintéticos
+  analysis.py       estatísticas, setores, curvas, métricas, térmica, boxes,
+                    diagrama G-G, balanço, uso do motor, micro-setores
+  ai.py             comentário da IA sobre uma comparação de voltas (opcional)
+  tracks.py         reconhecimento da pista e estimativa dos limites do asfalto
+  tkcharts.py       gráficos em Canvas do tkinter (linhas, mapa, barras)
+  ui_report.py      painéis de relatório, voltas e comparação dentro do programa
+  report.py         gera o relatório HTML (SVG inline, sem dependência externa)
+dados/
+  cars.csv          base de carros (id, nome, fabricante) — fonte: ddm999/gt7info
+  maker.csv         base de fabricantes
+  course.csv        base de 122 circuitos (nome, comprimento, curvas, oval)
+  pistas_conhecidas.json   assinaturas das pistas que você já confirmou
+helper/
+  atualizar_carros.py   rebaixa as bases após um update do jogo
+sessoes/              sessões gravadas (.db) e relatórios (.html)
+logs/                 registro de execução (criado sozinho, rotativo)
+CHANGELOG.md          registro de desenvolvimento: decisões, bugs e medições
+anotacoes.md          o mesmo registro em forma de diário, mais solto
+gt7_monitor.py        interface gráfica (tkinter)
+gt7_relatorio.py      gera relatório de uma sessão pelo terminal
+gt7_console.py        captura no terminal + CSV
+gt7_desconhecidos.py  analisa os campos ainda não identificados do protocolo
+gt7_simulator.py      simulador de PS5 (circuito completo) para testar sem console
+```
+
+Para usar como biblioteca:
+
+```python
+from gt7.client import GT7Client
+
+def ao_receber(d):
+    print(d["speed_kmh"], d["engine_rpm"], d["current_gear"])
+
+cli = GT7Client("192.168.0.10", packet_type="auto", on_packet=ao_receber)
+cli.start()
+```
+
+---
+
+## Tipo de pneu: o que dá e o que não dá
+
+**O composto do pneu não existe na telemetria.** Não há campo para ele em
+nenhum dos quatro formatos de pacote. O que dá para medir é a aderência.
+
+### Stints: o programa separa sozinho
+
+O botão **"Pneus / stints..."** na aba Sessão mostra os jogos de pneus que o
+programa achou e deixa rotular cada um.
+
+A separação sai da **temperatura**: pneu novo entra frio e sobe. Numa sessão
+real daqui a média por volta faz `... 88 89 89 | 70 | 79 85 87 ...` — a queda
+de ~19 °C de uma volta para a seguinte é a troca, e aparece mesmo quando a
+parada foi curta demais para a detecção de boxes pegar. Parada de box
+confirmada também abre stint.
+
+De cada stint o programa mede o **teto de aderência** (as três melhores
+voltas, não todas — medir todas afunda o número com as voltas de aquecimento),
+a temperatura de trabalho, o pico e a **degradação** em G por volta. Na sessão
+de Autopolis daqui: stint 1 com 1,76 G, stints 2 e 3 com 1,95 e 1,93 G e
+degradação de −0,017 e −0,011 G por volta.
+
+Rotular é opcional, mas é o que ensina o programa: ele guarda quanto G este
+carro sustenta nesta pista com aquele composto.
+
+A tabela genérica de aderência (Comfort abaixo de 0,95 G, Sports até 1,15,
+Racing Hard/Medium até 1,40, Racing Soft acima) **só vale para carro de rua**.
+Um GT3 com asa passa de 2 G com qualquer composto de corrida, então para ele a
+tabela responde sempre "Racing Soft" e não serve para nada.
+
+Por isso o programa aprende a sua própria referência: ao rotular o composto de
+um stint, ele guarda em `dados/aderencia_pneus.json` quanto G lateral **este
+carro** sustenta **nesta pista** com **aquele pneu**. Nas próximas sessões o
+palpite sai por proximidade a essas referências, que é o único jeito de
+separar Racing Hard de Racing Soft num carro de corrida.
+
+> **Precisa ser um stint, não uma volta.** O G lateral p98 varia de volta para
+> volta com desvio medido de 0,06 a 0,19 G nas sessões daqui — mais que a
+> diferença esperada entre compostos vizinhos. Agregando as melhores voltas de
+> um stint o ruído cai o bastante para a separação aparecer.
+
+> **O que ainda confunde a medida.** A aderência medida também sobe quando
+> você pega ritmo: na sessão de Autopolis o teto foi de 1,47 G nas primeiras
+> voltas a 1,93 G no fim, tudo com o mesmo pneu. Por isso o programa marca o
+> stint como "ganhando ritmo" quando a aderência ainda sobe firme e o deixa
+> fora da comparação — ele estaria medindo o piloto, não o composto. Carga de
+> combustível e temperatura de pista entram na mesma conta.
+
+## Estratégia de corrida
+
+Aba **Estratégia**. Para provas com número de voltas definido, paradas
+obrigatórias, composto obrigatório e multiplicadores de consumo e desgaste,
+ela projeta o tempo total de cada estratégia possível a partir dos seus
+treinos.
+
+**Trânsito e ultrapassagem ficam de fora** por escolha: dependem dos outros
+carros, não do seu treino. O que sai é o tempo de uma corrida sozinho na
+pista — serve para ordenar estratégias, não para prever posição final.
+
+### Como funciona
+
+**1. Modelo de cada composto.** De cada volta de treino saem três números:
+quantas voltas o jogo de pneus já rodou (idade), quantos litros havia a bordo,
+e o tempo. O ajuste separa os dois fatores mensuráveis que mexem no tempo:
+
+| fator | efeito |
+|---|---|
+| pneu envelhecendo | mais lento, em s por volta |
+| tanque esvaziando | mais rápido, em s por litro a bordo |
+
+**A forma da curva é escolhida pelos dados** — reta, parábola ou com joelho —
+pelo critério **AICc**. R² sozinho não serve: acrescentar parâmetro nunca
+piora o R², então ele sempre elegeria a curva mais complexa, e com cinco
+voltas uma parábola passa quase exatamente pelos pontos sem significar nada.
+
+**2. Extrapolação.** Rodou 5 voltas de macio mas a corrida pede um stint de
+20? O programa projeta, e o erro **cresce com a distância** dos dados. Fora do
+intervalo treinado ele segue com a inclinação da borda — não continua a
+curvatura da parábola, porque isso explode: num teste, uma parábola ajustada
+nas voltas 0 a 4 e avaliada na volta 25 devolveu 18 s de tempo de volta.
+
+**3. Monte Carlo** nas finalistas, com o vetor de coeficientes sorteado **uma
+vez por corrida**, em bloco. Sortear volta a volta faria o erro se cancelar na
+soma e a incerteza sairia pequena demais.
+
+### Cobertura do treino
+
+O topo da aba mostra, por composto, o que a sessão já tem e **o que falta
+rodar** — pensado para você olhar enquanto ainda está na pista e dá para
+completar:
+
+```
+[PRONTO] Racing Soft     2 stint(s), 12 voltas | cargas 38 a 100 L (amplitude 62)
+[FALTA ] Racing Medium   2 stint(s), 12 voltas | cargas 88 a 100 L (amplitude 12)
+           -> as cargas dos stints estão parecidas (88 a 100 L); separe-as em
+              pelo menos 30 L
+[FALTA ] Racing Hard     1 stint(s),  2 voltas | cargas 93 a 93 L
+           -> rode ao menos 5 voltas (tem 2)
+           -> rode um segundo stint deste composto com o tanque bem diferente
+```
+
+### Roteiro de treino
+
+Tudo numa sessão só. Por composto, **dois stints com tanques bem afastados**:
+
+| stint | tanque | voltas |
+|---|---|---|
+| 1 | cheio | 6+ |
+| 2 | ~35% | 6+ |
+
+Depois é só rotular em Sessão → "Pneus / stints...". A separação dos fatores
+foi validada com pneus de comportamento conhecido nesse formato: o efeito do
+combustível saiu +0,0204 / +0,0195 / +0,0164 s por litro contra 0,020 real, e
+a ordem de dureza dos compostos saiu certa.
+
+### O que precisa do seu treino
+
+**Dois tanques por composto.** Dentro de um stint, idade do pneu e combustível
+queimado são inseparáveis — a volta 5 sempre tem 5 voltas de pneu *e* 5 de
+tanque. Medido nos dados reais daqui: correlação **−0,99999**. Nenhuma
+regressão separa isso.
+
+Para separar, rode dois stints do mesmo composto com cargas bem diferentes
+(ex.: tanque cheio e tanque pela metade). Quando não dá, o programa **recusa**
+separar e diz — em vez de devolver dois números que o dado não determina.
+
+Validado com compostos de comportamento conhecido, 6 voltas em dois tanques:
+
+| composto | pneu medido | real | combustível medido | real |
+|---|---|---|---|---|
+| Soft | +0,427 s/volta | 0,45 | +0,017 s/L | 0,020 |
+| Medium | +0,261 | 0,22 | +0,028 | 0,020 |
+| Hard | +0,134 | 0,10 | +0,026 | 0,020 |
+
+A ordem sai certa e as magnitudes ficam próximas. Com um tanque só, o
+programa recusa separar e avisa.
+
+### Lendo o resultado
+
+A coluna **erro %** é o desvio do tempo total em porcentagem. A coluna
+**"Vence a 1ª"** é a leitura honesta: perto de 50% significa empate técnico, e
+a diferença de alguns décimos na mediana não quer dizer nada.
+
+Por padrão o Monte Carlo mede só a incerteza **do treino** — é ela que
+responde "meu treino sustenta esta escolha?". O desvio da sua pilotagem é
+medido e mostrado à parte, porque responde a outra pergunta: quanto a corrida
+real vai variar.
+
+### Parâmetros
+
+Voltas, paradas mínimas e máximas, composto obrigatório, perda no pit, tempo
+de troca de pneu, vazão de reabastecimento, tanque, e multiplicadores de
+consumo e desgaste do evento. Abastecimento e troca correm em paralelo: a
+parada custa a perda de pit lane mais o maior dos dois.
+
+## Identificação automática de carro e pista
+
+O **carro** sai direto do pacote (`car_code` traduzido pela base local) e a
+**categoria** (Gr.3, Gr.X e afins) vem do pacote C.
+
+A **pista** não existe no protocolo, então o programa a deduz de quatro
+grandezas que ele mede e que o catálogo oficial também traz: comprimento da
+volta, número de curvas (pela aceleração lateral), **reta mais longa** e
+**desnível** (pela altura no pacote). Comprimento sozinho não separa nada —
+99 das 111 pistas dividem faixa de 100 m com outra —, mas os quatro juntos
+resolvem. Ao encerrar a sessão ele mostra os palpites com confiança e motivo;
+quando você confirma, a **assinatura de forma** do traçado fica guardada em
+`dados/pistas_conhecidas.json` e nas próximas vezes o reconhecimento é imediato.
+
+## Limites da pista no mapa
+
+O jogo não transmite a geometria do circuito, e não existe base pública com o
+polígono real das pistas do GT7. O que o programa faz é **estimar a faixa de
+asfalto** a partir das suas próprias voltas: monta uma linha de referência,
+mede o quanto cada volta se afasta dela para cada lado e soma a largura do
+carro. Os pontos em que a telemetria reporta zebra ou grama sob os pneus
+(`surfaceType` do pacote C) empurram a borda daquele lado — são âncoras reais,
+não chute.
+
+Consequência prática: com poucas voltas na mesma linha a faixa fica pouco mais
+larga que o carro, e o relatório avisa isso. Quanto mais voltas e mais variação
+de traçado, mais a estimativa abre em direção ao limite verdadeiro.
+
+## Nome do carro
+
+O pacote traz só o id interno do veículo (`car_code`, offset 0x124). A tabela
+id → nome **não** vem na telemetria: ela é extraída dos arquivos do jogo pela
+comunidade e está em `dados/cars.csv` (fonte:
+[ddm999/gt7info](https://github.com/ddm999/gt7info)). Depois de um update do
+GT7, carros novos aparecem como `id N (fora da base)` — atualize com:
+
+```bash
+python helper/atualizar_carros.py
+```
+
+---
+
+## Campos desconhecidos
+
+Nem tudo no pacote foi decifrado. São posições reais do struct que o jogo
+envia e cujo significado ninguém publicou.
+
+### O que já foi medido aqui
+
+Coleta de 3604 amostras (60 s a 60 Hz, pacote C, PS5 em pista):
+
+| Campo | Offset | Resultado medido |
+|---|---|---|
+| `padding` | 0x93 | sempre 0 — alinhamento depois de acelerador/freio |
+| `unknown_float_1..8` | 0xD4–0xF3 | **sempre 0 nas 3604 amostras** — reservado. O PDTools confirma: `sr.Position += sizeof(int) * 8; // Seems to be reserved - server does not set that` |
+| `powertrain_type_flag` | 0x13E | sempre 0 em carro a combustão. O PDTools identifica como tipo de powertrain (`4 = electric`) |
+| `no_gas_consumption` | 0x13F | sempre 0. O PDTools identifica como flag de consumo de combustível desligado |
+| `unknown_float_11` | 0x154 | **varia** — `Unk7` no PDTools, `UNKNOWNFLOAT11` no gt7-udp. Ninguém publicou o que é — ver abaixo |
+
+As duas referências divergiam sobre os 4 bytes em 0x13C–0x13F, e os dados
+daqui resolveram: 0x13C e 0x13D acompanham acelerador e freio exatamente
+(0–255), confirmando `throttleFiltered`/`brakeFiltered` do gt7-udp; 0x13E e
+0x13F ficam em 0 num carro a combustão, o que casa com os nomes do PDTools.
+
+### `unknown_float_11` (0x154): o que os testes dirigidos mostraram
+
+Cinco coletas (livre, carro aspirado, ponto morto rolando, freada forte e
+45 s em reta com entradas constantes):
+
+- **Não segue o turbo.** A hipótese inicial (r = +0,91 com boost) caiu: num
+  Abarth B.A.T 1 aspirado, com `boost` cravado em −100 kPa, o campo continua
+  variando de 0 a 1,25.
+- **Não é força nem pedal.** Durante uma freada de 142 km/h a 0 com freio em
+  100% constante, ele oscila a **~4,6 Hz** entre 0,58 e 0,85 (84% da variação
+  está nessa componente rápida) enquanto o `surge` fica liso em −8 m/s².
+- **Decai exponencialmente até zero** quando o carro para, com constante de
+  tempo de ~0,1 s (fator ~0,84 por pacote).
+- **Carrega informação que não está em nenhum outro campo.** Em 45 s de reta
+  com acelerador travado em 100%, 4ª marcha, volante em 0,000 e guinada
+  constante, ele ainda varia de 0,68 a 1,36. Removendo a tendência lenta de
+  todos os ~100 campos, a melhor correspondência com qualquer um deles é
+  0,40 (`road_plane_y`) — ou seja, nenhuma.
+- **Troca de sinal conforme a condição**: ponto morto rolando dá só negativos
+  e pequenos (−0,14 a 0); em 4ª freando forte dá só positivos (0 a 1,22);
+  pilotagem livre dá −0,71 a +2,66.
+- **Depende de movimento, não do motor.** Teste decisivo: freio e acelerador
+  pisados juntos, carro imóvel. Em 152 amostras nessa condição, com a rotação
+  varrendo de 2621 a **12964 rpm**, o campo ficou em zero (mediana 0,000006;
+  86% exatamente 0). Os poucos valores não nulos são a cauda de decaimento dos
+  0,3 s seguintes a uma parada. Isso elimina torque de motor, vibração de
+  motor, rotação e qualquer grandeza da transmissão.
+- **Liga com o movimento e satura.** Média por faixa: 0,02 parado → 0,50 entre
+  0 e 5 km/h → ~0,66 estável de 5 a 80 km/h → 0,92 acima de 110 km/h. Não é
+  proporcional à velocidade.
+- **Independe do piso**: todas as coletas foram em asfalto (`TTTT`), então
+  esse fator ainda não foi testado.
+
+Ainda **sem nome definitivo**, mas descartados por medição: acelerador, freio,
+turbo, aceleração longitudinal, escorregamento de pneu, curso de suspensão,
+volante e rotação.
+
+**O que as fontes públicas dizem sobre 0x154:** nada. O PDTools do Nenkai —
+quem fez a engenharia reversa original — chama de `Unk7`, sem comentário. O
+gt7-udp chama de `UNKNOWNFLOAT11` e registra que "o pacote `~` ainda está sob
+pesquisa em andamento para determinar a função dos inteiros e floats
+desconhecidos". A issue do SimHub que enumera os campos estendidos simplesmente
+omite esse float. Nenhuma outra implementação verificada (GT7Proxy,
+grandturismo-srs-proxy, gran-turismo-query, gt7-telemetry-analyzer,
+raw-sim-telemetry, TelemetryIQ, GT7Analyzer) chega a ler o pacote `~`.
+
+A única pista pública é a prosa do gt7-udp, que diz que o pacote `~` acrescenta
+"diversos dados variados, como **vetores de aerodinâmica ativa**" — sem que
+exista campo de aero no struct dele.
+
+> **Cuidado com o carro parado.** Com o carro imóvel quase todos os campos
+> congelam, e o degrau do instante em que ele para faz qualquer par de sinais
+> parecer correlacionado. Foi assim que apareceu um falso r = 0,978 com
+> `clutch_engagement`, `flags` e `orientation_north` ao mesmo tempo. Por isso o
+> script descarta amostras abaixo de `--minimo-kmh` (padrão 3 km/h).
+
+### Como investigar
+
+```bash
+python gt7_desconhecidos.py 192.168.15.38 --segundos 60 --salvar sessoes/teste1.csv
+python gt7_desconhecidos.py --csv sessoes/teste1.csv        # reanalisa sem dirigir de novo
+python gt7_desconhecidos.py --csv sessoes/teste1.csv --minimo-kmh 0   # inclui carro parado
+```
+
+Use **um nome de arquivo diferente por teste** — `--salvar` sobrescreve.
+
+O script diz, para cada campo, se é constante, como os bytes ficam lidos como
+int32/uint32/bytes soltos, e o ranking de correlação com todos os campos
+conhecidos. Correlação acima de 0,98 é praticamente uma identificação; entre
+0,7 e 0,9 indica parentesco mas não prova nada, porque os candidatos costumam
+ser correlacionados entre si (acelerador e turbo, por exemplo).
+
+Para separar, faça **teste dirigido**: isole uma variável por vez e compare os
+CSVs — carro aspirado versus turbo, ponto morto rolando, freada forte em reta,
+esterçar com o carro parado, ligar e desligar o ABS.
+
+---
+
+## Registro de execução (logs)
+
+O programa grava o que aconteceu em `logs/monitor.log`. Isso existe por um
+motivo concreto: a interface engole exceções de propósito para não morrer no
+meio de uma sessão, e sem registro o erro aparecia por um instante numa
+etiqueta reescrita 20 vezes por segundo — e acabava ali.
+
+Na barra inferior há o botão **Log**: mostra as últimas linhas e abre a pasta.
+
+```
+2026-09-21 12:23:09,406 INFO  gt7.cliente [gt7-udp] conectado: pacote C (368 bytes) de 192.168.0.10
+2026-09-21 12:23:41,882 AVISO gt7.cliente [gt7-udp] buraco de 37 pacotes (~617 ms) no packet_id 84120
+2026-09-21 12:24:55,113 INFO  gt7.cliente [MainThread] desconectado | 84300 recebidos, 84263 decodificados, 0 erros, 37 perdidos (0.04%), 843 heartbeats
+```
+
+**O que é registrado**
+
+| Área | O que entra |
+|---|---|
+| Rede | conexão, formato detectado, troca de tipo de pacote, rodízio automático, buracos de 10+ pacotes, resumo ao desconectar |
+| Sessão | abertura e encerramento, voltas capturadas, arquivo gravado com tamanho, falha ao salvar rótulo de pneu ou inclusão de volta |
+| Pista | reconhecida (com confiança e motivo) ou não reconhecida, com as medidas que levaram à decisão |
+| Estratégia | curva escolhida por composto, R², sigma, e se o combustível pôde ser separado do desgaste |
+| IA | backend, modelo, duração da chamada e tokens consumidos (API) ou código de saída (assinatura) |
+| Falhas | toda exceção não tratada — da interface, das threads e do programa |
+
+**Repetição.** Um pacote que não decodifica não decodifica 60 vezes por
+segundo. O que vem do caminho quente é gravado no máximo uma vez a cada 30 s,
+com a conta do que ficou de fora:
+
+```
+AVISO gt7.cliente [gt7-udp] falha ao decodificar (296 bytes, tipo B): magic inválido (+1798 vezes em 30.0 s)
+```
+
+O custo disso no laço de 60 Hz é de **0,5 µs por chamada** contra um orçamento
+de 16.667 µs por volta do laço.
+
+**Tamanho.** 1 MB por arquivo, 5 anteriores guardados: no máximo ~6 MB. Nunca
+cresce além disso.
+
+**Mais detalhe.** Para investigar um problema que só acontece na sua máquina:
+
+```bash
+set GT7_LOG=DEBUG && python gt7_monitor.py
+```
+
+Aceita `DEBUG`, `INFO`, `AVISO`, `ERRO`, `GRAVE`. Os programas de terminal
+(`gt7_console.py`, `gt7_relatorio.py`, `gt7_simulator.py`) também escrevem na
+tela; o monitor só no arquivo, a menos que você passe `--verboso`.
+
+---
+
+## Problemas comuns
+
+| Sintoma | Causa provável |
+|---|---|
+| `não foi possível abrir a porta 33740` | outro programa de telemetria já está usando a porta (SimHub, outra instância deste) |
+| Fica em "aguardando" para sempre | IP errado, PS5 em outra rede/VLAN, ou firewall do Windows bloqueando o Python — libere UDP 33740 de entrada |
+| Conecta mas nada muda | o jogo está no menu; entre em uma pista |
+| `magic inválido após decifrar` | pacote de outro jogo/versão chegando na porta |
+| Taxa bem abaixo de 60 Hz | Wi-Fi ruim; prefira cabo no PC |
+| Qualquer outra coisa estranha | abra `logs/monitor.log` (botão **Log** na barra inferior) — é onde as falhas engolidas pela interface ficam gravadas |
+
+---
+
+## Próximos passos possíveis
+
+- Volta fantasma de referência sobreposta ao vivo, durante a pilotagem
+- Refinar os limites da pista acumulando várias sessões do mesmo circuito
+- Faixa de dispersão de todas as voltas sobreposta à melhor
+- Biblioteca de voltas de referência com busca por carro/pista
+- Exportação para MoTeC i2
+
+---
+
+## Referências
+
+- [Nenkai/PDTools](https://github.com/Nenkai/PDTools) — implementação de referência em .NET e documentação do `SimulatorInterface`
+- [MacManley/gt7-udp](https://github.com/MacManley/gt7-udp) — parser em C++ com os structs dos pacotes A/B/~/C
+- [snipem/gt7dashboard](https://github.com/snipem/gt7dashboard) — dashboard em Python, referência dos offsets do pacote A
+- [Gran Turismo 7 Telemetry UDP support — GTPlanet](https://www.gtplanet.net/forum/threads/gran-turismo-7-telemetry-udp-support.405879/) — thread onde o protocolo foi engenharia-reversa
+- [SimHub #2254](https://github.com/SHWotever/SimHub/issues/2254) — descrição dos pacotes estendidos B/~/C
+- [ddm999/gt7info](https://github.com/ddm999/gt7info) — base de carros, fabricantes e circuitos extraída dos arquivos do jogo
+- [vthinsel/GT7Tracks](https://github.com/vthinsel/GT7Tracks) — captura de traçados por pista, referência para reconhecimento automático

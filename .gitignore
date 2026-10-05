@@ -1,0 +1,5 @@
+gt7_config.json
+sessoes/
+logs/
+__pycache__/
+*.pyc
