@@ -68,7 +68,14 @@ class Rolavel(ttk.Frame):
         self.canvas.bind("<Leave>", lambda _e: self.canvas.unbind_all("<MouseWheel>"))
 
     def _roda(self, ev):
-        self.canvas.yview_scroll(int(-ev.delta / 120), "units")
+        # Touchpad e roda de alta resolução mandam deltas menores que 120
+        # (o Tk 9 repassa isso). Dividir direto dava 0 e a tela não rolava;
+        # acumula o resto até completar um passo.
+        self._resto_roda = getattr(self, "_resto_roda", 0) - ev.delta
+        passos = int(self._resto_roda / 120)
+        if passos:
+            self._resto_roda -= passos * 120
+            self.canvas.yview_scroll(passos, "units")
 
     def limpar(self):
         for w in self.corpo.winfo_children():

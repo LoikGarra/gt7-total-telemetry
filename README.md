@@ -40,7 +40,9 @@ respondeu — assim funciona em qualquer versão do jogo.
 
 ## Instalação
 
-Requer apenas Python 3.9+ (tkinter já vem com o instalador oficial do Windows).
+Requer Python 3.10+ (tkinter já vem com o instalador oficial do Windows).
+Testado no Python 3.14 (Tk 9.0) e no 3.13 (Tk 8.6). O 3.10 é o mínimo do
+pacote `anthropic` 1.x, usado pela IA na aba Comparar.
 
 ```bash
 pip install -r requirements.txt

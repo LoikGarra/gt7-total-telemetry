@@ -10,6 +10,23 @@ mudança.
 
 ---
 
+## 05/10/2026 — Python 3.14, Tk 9 e anthropic 1.x
+
+Projeto levado para um computador novo, com Python 3.14.7 (que traz o Tk 9.0)
+e `anthropic` 1.11. Rodado com `-X dev -W always`: análises, estratégia,
+relatório HTML e as oito abas do monitor — nenhum aviso de depreciação ou de
+recurso aberto. O código já era compatível; mudaram três coisas:
+
+- **Rolagem com touchpad.** `Rolavel._roda` dividia `delta` por 120 e
+  truncava. Roda de alta resolução e touchpad mandam deltas menores (30, por
+  exemplo), que davam 0 passos: a tela não rolava. Agora o resto acumula
+  entre eventos até completar um passo.
+- **`requirements.txt`:** `anthropic>=1,<2`. O `ai.py` não usa nada que o 1.x
+  removeu (`httpx`, `temperature`, `with_raw_response`, Text Completions).
+- **README:** mínimo Python 3.10, exigido pelo `anthropic` 1.x.
+
+---
+
 ## 21/09/2026 — Registro de execução
 
 **`gt7/log.py` (novo).** Até aqui o programa não tinha nenhum registro:

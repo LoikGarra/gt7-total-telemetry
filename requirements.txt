@@ -3,4 +3,4 @@ pycryptodome>=3.20
 
 # Comentário e análise por IA na aba Comparar (opcional, desligado por padrão).
 # Precisa também de credencial: ANTHROPIC_API_KEY ou `ant auth login`.
-anthropic>=0.40
+anthropic>=1,<2
