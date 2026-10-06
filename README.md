@@ -451,7 +451,7 @@ helper/
 sessoes/              sessões gravadas (.db) e relatórios (.html)
 logs/                 registro de execução (criado sozinho, rotativo)
 CHANGELOG.md          registro de desenvolvimento: decisões, bugs e medições
-anotacoes.md          o mesmo registro em forma de diário, mais solto
+devlog.md             o mesmo registro em forma de diário, mais solto
 gt7_monitor.py        interface gráfica (tkinter)
 gt7_relatorio.py      gera relatório de uma sessão pelo terminal
 gt7_console.py        captura no terminal + CSV

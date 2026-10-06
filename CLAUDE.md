@@ -1,0 +1,63 @@
+# Telemetria GT7
+
+Captura a telemetria UDP do Gran Turismo 7 (PS5), grava sessões em SQLite e
+analisa: monitor ao vivo em tkinter, relatório dentro do programa e em HTML,
+stints/pneus e estratégia de corrida. Python puro + tkinter; única dependência
+real é o `pycryptodome` (opcional, acelera o Salsa20).
+
+- `README.md` — como usar, protocolo, estrutura de arquivos
+- `CHANGELOG.md` — por que o código é assim: decisões, bugs, números medidos.
+  **Ler a seção do módulo antes de mexer nele** — muita coisa estranha ali é
+  proposital e já custou caro (ex.: `ai.py` fala com o CLI por arquivos, não
+  por pipe; ajuste da estratégia *recusa* separar pneu e combustível com
+  |r| >= 0,97).
+- `devlog.md` — diário pessoal do usuário. Não editar sem pedido.
+
+## Rodar e testar
+
+Não há suíte de testes. Testa-se com o simulador no lugar do console:
+
+```
+python gt7_simulator.py --pista "Suzuka"          # terminal 1
+python gt7_monitor.py --ip 127.0.0.1 --connect    # terminal 2
+python gt7_console.py 127.0.0.1 --dump            # alternativa sem interface
+python gt7_relatorio.py <sessao.db> --saida x.html
+```
+
+`sessoes/` são dados reais do usuário (fora do git). Para testar análise ou
+relatório, **trabalhar sobre cópia** em pasta temporária — `session.carregar`
+e a gravação de rótulos podem migrar o banco com `ALTER TABLE`.
+Para investigar: `GT7_LOG=DEBUG`; o log fica em `logs/`.
+
+## Convenções
+
+- Tudo em português: nomes, comentários, mensagens, níveis de log
+  (`INFO / AVISO / ERRO / GRAVE`). Commits também.
+- Sem dependências novas sem perguntar. Gráficos desenhados à mão (Canvas do
+  tkinter / SVG inline no HTML, arquivo único); nada de matplotlib.
+- Laço de 60 Hz: nada é chamado por pacote; log do caminho quente só via
+  `log.limitar()`.
+- Nunca quebrar `.db` antigos: coluna nova entra por migração `ALTER TABLE`.
+- Falha ao gravar dado do usuário não pode sumir em `except: pass` — loga.
+- Paleta `#3987e5 #d95926 #199e70 #c98500` testada para daltonismo.
+- Mudança relevante ganha entrada datada no topo do `CHANGELOG.md`.
+
+## Ambiente (Windows)
+
+- Python 3.14 / Tk 9.0 (3.13 / Tk 8.6 também instalado: `py -3.13`).
+  Terminal aberto antes de instalar algo não vê o PATH novo.
+- `pkill` não existe no Git Bash: sai 127 em silêncio. Usar
+  `taskkill //F //IM python.exe` e conferir que o simulador morreu.
+- PowerShell 5.1: `Set-Content` grava ANSI e `Out-File -Encoding utf8` põe
+  BOM (inclusive em mensagem de commit) — usar `-Encoding utf8` com cuidado ou
+  escrever pelo Python/Bash.
+- Socket UDP no Windows morre com WinError 10054 sem `SIO_UDP_CONNRESET`
+  desligado (já tratado em `client.py`).
+
+## Estado
+
+- Módulo de IA (`gt7/ai.py`, aba Comparar) está **parado** — não mexer nem
+  migrar modelos sem pedido.
+- Pendências: validar a estratégia com treino real (vários stints, cargas de
+  combustível diferentes); volta fantasma ao vivo; exportar para MoTeC i2;
+  acumular sessões da mesma pista para os limites do asfalto.
