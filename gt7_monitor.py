@@ -516,6 +516,8 @@ class App(tk.Tk):
                    command=self._exportar_sessao).pack(side="left", padx=6)
         ttk.Button(botoes, text="Relatório em HTML",
                    command=self._gerar_relatorio).pack(side="left")
+        ttk.Button(botoes, text="Limites da comunidade",
+                   command=self._importar_limites).pack(side="left", padx=6)
         ttk.Button(botoes, text="Excluir todas",
                    command=lambda: self._marcar_todas(False)).pack(side="right")
         ttk.Button(botoes, text="Incluir todas",
@@ -654,6 +656,52 @@ class App(tk.Tk):
                 "Limites de %s" % pista,
                 "%d ponto(s) de borda novos.\n\n%s"
                 % (novos, limites.resumo(corr) if corr else ""))
+
+    def _importar_limites(self) -> None:
+        """Baixa as bordas da pista levantadas pela comunidade (CC0).
+
+        Só a pista da sessão aberta (ou a digitada), em segundo plano: a
+        interface não pode travar esperando a rede.
+        """
+        pista = ((self.sessao.pista or self.sessao.pista_auto)
+                 if self.sessao else self.var_pista.get()).strip()
+        if not pista:
+            messagebox.showinfo("Limites da comunidade",
+                                "Informe a pista ou abra uma sessão primeiro.")
+            return
+        self.lbl_sessao.configure(text="Baixando os limites de %s..." % pista)
+
+        def trabalho():
+            try:
+                r = limites.importar_comunidade(pista)
+            except Exception as exc:
+                _reg.exception("falha ao importar os limites de %s", pista)
+                r = {"erro": "%s: %s" % (type(exc).__name__, exc)}
+            self.after(0, lambda: self._limites_importados(pista, r))
+
+        threading.Thread(target=trabalho, daemon=True).start()
+
+    def _limites_importados(self, pista: str, r: dict) -> None:
+        self.lbl_sessao.configure(text="")
+        if "erro" in r:
+            messagebox.showerror("Limites da comunidade",
+                                 "Não consegui baixar: %s" % r["erro"])
+            return
+        if not r["achou"]:
+            messagebox.showinfo(
+                "Limites da comunidade",
+                "Ainda não há levantamento de \"%s\".\n\nUse Capturar → "
+                "\"Mapear limites\" para medir com os seus pneus. Pistas "
+                "disponíveis hoje:\n%s" % (pista, ", ".join(r["disponiveis"])))
+            return
+        messagebox.showinfo(
+            "Limites da comunidade",
+            "%s: %d pontos de borda (%d novos), levantados em %d volta(s), "
+            "atualizado em %s.\n\nFonte: gt7-datalogger-track-data (domínio "
+            "público, CC0). As suas sessões continuam somando pontos."
+            % (r["nome"], r["importados"], r["novos"], r["voltas"],
+               r["atualizado"][:10]))
+        self._atualizar_paineis()
 
     def _atualizar_lista_voltas(self):
         self.tree_voltas.delete(*self.tree_voltas.get_children())

@@ -169,6 +169,50 @@ def pontos_da_pista(pista: str) -> List[List[Any]]:
     return list((_ler().get(pista) or {}).get("pontos", []))
 
 
+def juntar(*listas: Sequence[Sequence[Any]]) -> List[List[Any]]:
+    """Várias listas de pontos numa só, sem repetir o mesmo ponto.
+
+    O mapa junta os pontos guardados da pista com os da sessão aberta — e a
+    sessão aberta, se já foi aprendida, está nos dois: sem isto cada ponto
+    contava duas vezes no resumo ("1830 pontos" eram 1008).
+    """
+    vistos, saida = set(), []
+    for lista in listas:
+        for p in lista:
+            k = _chave(p)
+            if k not in vistos:
+                vistos.add(k)
+                saida.append(list(p))
+    return saida
+
+
+def _somar(pista: str, pontos: Sequence[Sequence[Any]], chave: str,
+           fonte: Optional[Dict[str, Any]] = None) -> int:
+    """Soma pontos aos da pista, uma vez por `chave`. Devolve quantos novos."""
+    d = _ler()
+    reg = d.setdefault(pista, {"pontos": [], "sessoes": []})
+    if chave and chave in reg["sessoes"]:
+        return 0
+    vistos = {_chave(p) for p in reg["pontos"]}
+    novos = 0
+    for p in pontos:
+        p = [round(p[0], 2), round(p[1], 2), p[2], p[3]]
+        k = _chave(p)
+        if k in vistos:
+            continue
+        vistos.add(k)
+        reg["pontos"].append(p)
+        novos += 1
+    if chave:
+        reg["sessoes"].append(chave)
+    if fonte:
+        reg.setdefault("fontes", []).append(fonte)
+    _gravar(d)
+    _reg.info("limites de %s: +%d ponto(s) de %s (total %d)",
+              pista, novos, chave or "?", len(reg["pontos"]))
+    return novos
+
+
 def aprender(pista: str, sessao: Session, chave_sessao: str = "") -> int:
     """Soma os pontos de borda da sessão aos da pista. Devolve quantos novos.
 
@@ -179,26 +223,122 @@ def aprender(pista: str, sessao: Session, chave_sessao: str = "") -> int:
     if not pista:
         return 0
     chave_sessao = chave_sessao or os.path.basename(sessao.caminho or "")
-    d = _ler()
-    reg = d.setdefault(pista, {"pontos": [], "sessoes": []})
-    if chave_sessao and chave_sessao in reg["sessoes"]:
-        return 0
-    vistos = {_chave(p) for p in reg["pontos"]}
-    novos = 0
-    for e in eventos_da_sessao(sessao):
-        p = [round(e["x"], 2), round(e["z"], 2), e["lado"], e["tipo"]]
-        k = _chave(p)
-        if k in vistos:
+    return _somar(pista, [[e["x"], e["z"], e["lado"], e["tipo"]]
+                          for e in eventos_da_sessao(sessao)], chave_sessao)
+
+
+# ---------------------------------------------------------------------------
+# levantamento da comunidade (gt7-datalogger-track-data, CC0)
+# ---------------------------------------------------------------------------
+# Bordas de 27 traçados levantadas por pilotos com outro registrador de
+# telemetria, em domínio público (CC0). Conferido em 25/10/2026 contra as
+# duas sessões de Autopolis gravadas aqui: mesmas coordenadas do jogo, as
+# nossas linhas de zebra a 0,46 m das bordas deles (mediana), lado esquerdo
+# e direito concordando em 98% dos pontos.
+COMUNIDADE_URL = ("https://raw.githubusercontent.com/jbhoorasingh/"
+                  "gt7-datalogger-track-data/main/")
+COMUNIDADE_PAGINA = "https://github.com/jbhoorasingh/gt7-datalogger-track-data"
+# No formato deles: edge = borda marcada pelo piloto; auto = troca de piso
+# sob o pneu (o mesmo princípio daqui). wall e runoff ficam ALÉM da borda
+# (muro, área de escape asfaltada) e straddle é amostra com as rodas fora —
+# nenhum dos três é o limite.
+_MANUAIS = ("wall", "runoff", "edge")
+_INFERIDOS = ("auto", "straddle")
+_IMPORTADOS = ("edge", "auto")
+
+
+def _baixar_json(url: str, timeout: float = 30.0) -> Any:
+    import urllib.request
+    req = urllib.request.Request(url, headers={"User-Agent": "gt7-telemetria"})
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+def normalizar_nome(nome: str) -> str:
+    """Nome de pista comparável entre o catálogo daqui e o deles.
+
+    Diferenças vistas: "Grand Prix Layout" × "GP Layout", "BB Raceway
+    Reverse" × "BB Raceway (Reverse)", "Rallycross" × "Rallycross Layout".
+    """
+    n = (nome or "").lower().replace("grand prix", "gp")
+    n = "".join(c for c in n if c.isalnum())
+    return n[:-len("layout")] if n.endswith("layout") else n
+
+
+def indice_comunidade(baixar=_baixar_json) -> List[Dict[str, Any]]:
+    """Os traçados que têm levantamento: nome, arquivo, pontos, atualização."""
+    d = baixar(COMUNIDADE_URL + "index.json")
+    saida = []
+    for c in d.get("configurations", []):
+        b = c.get("bundle")
+        if not b or not b.get("file"):
             continue
-        vistos.add(k)
-        reg["pontos"].append(p)
-        novos += 1
-    if chave_sessao:
-        reg["sessoes"].append(chave_sessao)
-    _gravar(d)
-    _reg.info("limites de %s: +%d ponto(s) da sessão %s (total %d)",
-              pista, novos, chave_sessao or "?", len(reg["pontos"]))
-    return novos
+        saida.append({"nome": c.get("official_name") or b.get("track", ""),
+                      "arquivo": b["file"], "pontos": b.get("points", 0),
+                      "voltas": b.get("runs", 0),
+                      "atualizado": b.get("updated_at", "")})
+    return saida
+
+
+def achar_na_comunidade(pista: str, indice: Sequence[Dict[str, Any]]
+                        ) -> Optional[Dict[str, Any]]:
+    alvo = normalizar_nome(pista)
+    return next((i for i in indice if normalizar_nome(i["nome"]) == alvo), None)
+
+
+def _tipo_pelos_votos(votos: Dict[str, Any], kind: str = "") -> str:
+    """Recalcula o tipo do registro, como o formato manda ("recompute rather
+    than trust it"): marcação manual vence a inferida; dentro de cada grupo,
+    vence o tipo com mais votos."""
+    totais = {k: sum(int(v[0]) for v in fontes.values())
+              for k, fontes in (votos or {}).items() if isinstance(fontes, dict)}
+    for grupo in (_MANUAIS, _INFERIDOS):
+        no_grupo = {k: t for k, t in totais.items() if k in grupo and t > 0}
+        if no_grupo:
+            return max(no_grupo, key=no_grupo.get)
+    return kind
+
+
+def pontos_do_levantamento(bundle: Dict[str, Any]) -> List[List[Any]]:
+    """Bordas do arquivo deles no formato daqui: [x, z, lado, "borda"].
+
+    Entram como "borda" (o limite em si): bateram com as nossas linhas de
+    zebra e bordas de asfalto, não com a borda de fora da zebra.
+    """
+    saida = []
+    for e in bundle.get("edges", []):
+        tipo = _tipo_pelos_votos(e.get("votes"), e.get("kind", ""))
+        lado = {"L": "esq", "R": "dir"}.get(e.get("side"))
+        if tipo not in _IMPORTADOS or lado is None:
+            continue
+        try:
+            saida.append([float(e["x"]), float(e["z"]), lado, "borda"])
+        except (KeyError, TypeError, ValueError):
+            continue
+    return saida
+
+
+def importar_comunidade(pista: str, baixar=_baixar_json) -> Dict[str, Any]:
+    """Baixa o levantamento da pista, se houver, e soma aos pontos dela.
+
+    Devolve {"achou", "novos", "importados", "nome", "atualizado"}. Importar
+    de novo a mesma versão não soma nada; uma versão atualizada soma o que
+    ela tiver de novo.
+    """
+    indice = indice_comunidade(baixar)
+    item = achar_na_comunidade(pista, indice)
+    if item is None:
+        return {"achou": False, "disponiveis": sorted(i["nome"] for i in indice)}
+    bundle = baixar(COMUNIDADE_URL + item["arquivo"])
+    pontos = pontos_do_levantamento(bundle)
+    chave = "comunidade:%s@%s" % (item["arquivo"], item["atualizado"])
+    novos = _somar(pista, pontos, chave, fonte={
+        "origem": COMUNIDADE_PAGINA, "arquivo": item["arquivo"],
+        "licenca": "CC0 1.0", "atualizado": item["atualizado"],
+        "voltas": item["voltas"]})
+    return {"achou": True, "novos": novos, "importados": len(pontos),
+            "nome": item["nome"], "atualizado": item["atualizado"],
+            "voltas": item["voltas"]}
 
 
 # ---------------------------------------------------------------------------
@@ -353,6 +493,7 @@ def resumo(corredor: Dict[str, Any]) -> str:
         return ("Limites estimados pelo envelope das voltas. Para medir os "
                 "limites de verdade, grave uma sessão em Capturar → \"Mapear "
                 "limites\".")
-    return ("Limites medidos pelos pneus em %.0f%% da volta do lado esquerdo e "
-            "%.0f%% do direito (%d pontos de borda); no resto, estimativa."
+    return ("Limites medidos em %.0f%% da volta do lado esquerdo e %.0f%% do "
+            "direito (%d pontos de borda, dos seus pneus e de levantamentos "
+            "importados); no resto, estimativa."
             % (100 * m["cobertura_esq"], 100 * m["cobertura_dir"], m["pontos"]))

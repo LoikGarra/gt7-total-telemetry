@@ -162,5 +162,93 @@ class Acumulo(unittest.TestCase):
         self.assertFalse(os.path.exists(limites.ARQUIVO))
 
 
+def _registro(x, z, lado, votos):
+    return {"x": x, "z": z, "y": -30.0, "hx": 1.0, "hz": 0.0, "side": lado,
+            "kind": "edge", "votes": votos, "run": 1, "tw": 1.13}
+
+
+class Comunidade(unittest.TestCase):
+    """O importador do gt7-datalogger-track-data, sem rede: `baixar` falso."""
+
+    INDICE = {"configurations": [
+        {"official_name": "Autopolis International Racing Course",
+         "bundle": {"file": "tracks/autopolis.json", "points": 4, "runs": 2,
+                    "updated_at": "2026-09-23T08:52:59+00:00"}},
+        {"official_name": "Circuit de Barcelona-Catalunya GP Layout",
+         "bundle": {"file": "tracks/cat.json", "points": 0, "runs": 1,
+                    "updated_at": "2026-09-01"}},
+        {"official_name": "Michelin Raceway Road Atlanta", "bundle": None},
+    ]}
+    BUNDLE = {"edges": [
+        _registro(1.0, 2.0, "L", {"edge": {"a": [2, 2]}}),
+        _registro(3.0, 4.0, "R", {"auto": {"a": [1, 1]}}),
+        # manual vence inferido, mesmo com menos votos: é muro, não entra
+        _registro(5.0, 6.0, "R", {"auto": {"a": [3, 3]}, "wall": {"b": [1, 1]}}),
+        _registro(7.0, 8.0, "L", {"runoff": {"a": [1, 1]}}),
+        _registro(9.0, 10.0, "L", {"straddle": {"a": [2, 2]}}),
+        # o campo kind não vale: o formato manda recalcular pelos votos
+        dict(_registro(11.0, 12.0, "R", {"edge": {"a": [1, 1]}}), kind="wall"),
+    ]}
+
+    def setUp(self):
+        self._original = limites.ARQUIVO
+        self.tmp = tempfile.mkdtemp()
+        limites.ARQUIVO = os.path.join(self.tmp, "limites.json")
+        self.pedidos = []
+
+    def tearDown(self):
+        limites.ARQUIVO = self._original
+
+    def _baixar(self, url):
+        self.pedidos.append(url)
+        if url.endswith("index.json"):
+            return self.INDICE
+        return self.BUNDLE
+
+    def test_nomes_que_diferem_so_na_escrita(self):
+        n = limites.normalizar_nome
+        self.assertEqual(n("Circuit de Barcelona-Catalunya Grand Prix Layout"),
+                         n("Circuit de Barcelona-Catalunya GP Layout"))
+        self.assertEqual(n("BB Raceway Reverse"), n("BB Raceway (Reverse)"))
+        self.assertEqual(n("Circuit de Barcelona-Catalunya Rallycross"),
+                         n("Circuit de Barcelona-Catalunya Rallycross Layout"))
+        self.assertNotEqual(n("Circuit de Barcelona-Catalunya GP Layout No Chicane"),
+                            n("Circuit de Barcelona-Catalunya GP Layout"))
+
+    def test_so_entram_borda_e_troca_de_piso(self):
+        pts = limites.pontos_do_levantamento(self.BUNDLE)
+        self.assertEqual([p[:3] for p in pts],
+                         [[1.0, 2.0, "esq"], [3.0, 4.0, "dir"], [11.0, 12.0, "dir"]])
+        self.assertTrue(all(p[3] == "borda" for p in pts))
+
+    def test_importa_uma_vez_e_guarda_a_fonte(self):
+        pista = "Autopolis International Racing Course"
+        r = limites.importar_comunidade(pista, self._baixar)
+        self.assertTrue(r["achou"])
+        self.assertEqual((r["importados"], r["novos"]), (3, 3))
+        self.assertTrue(self.pedidos[-1].endswith("tracks/autopolis.json"))
+        self.assertEqual(limites.importar_comunidade(pista, self._baixar)["novos"], 0)
+        reg = limites._ler()[pista]
+        self.assertEqual(reg["fontes"][0]["licenca"], "CC0 1.0")
+        self.assertEqual(len(reg["pontos"]), 3)
+
+    def test_nome_do_catalogo_daqui_acha_o_deles(self):
+        r = limites.importar_comunidade(
+            "Circuit de Barcelona-Catalunya Grand Prix Layout", self._baixar)
+        self.assertTrue(r["achou"])
+
+    def test_pista_sem_levantamento(self):
+        r = limites.importar_comunidade("Michelin Raceway Road Atlanta",
+                                        self._baixar)
+        self.assertFalse(r["achou"])
+        self.assertIn("Autopolis International Racing Course", r["disponiveis"])
+        self.assertFalse(os.path.exists(limites.ARQUIVO))
+
+    def test_juntar_nao_conta_duas_vezes(self):
+        a = [[1.0, 2.0, "esq", "linha"], [3.0, 4.0, "dir", "zebra"]]
+        self.assertEqual(len(limites.juntar(a, a, [[1.05, 2.05, "esq", "linha"]])), 2)
+        self.assertEqual(len(limites.juntar(a, [[1.0, 2.0, "dir", "linha"]])), 3)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -10,6 +10,48 @@ mudança.
 
 ---
 
+## 25/10/2026 — Limites da comunidade; voltas de saída que ainda passavam
+
+**Importador de levantamentos da comunidade** (`limites.importar_comunidade`,
+botão "Limites da comunidade" na aba Sessão). O projeto
+gt7-datalogger-track-data publica, em domínio público (CC0), bordas de 27
+traçados levantadas dirigindo — o mesmo princípio de `limites.py`, por outras
+pessoas e outro programa. Avaliado antes de usar, contra as duas sessões de
+Autopolis gravadas aqui:
+
+| | |
+|---|---|
+| sistema de coordenadas | o mesmo da telemetria (extensões x/z coincidem) |
+| nossas linhas de zebra × bordas deles | 0,46 m mediana, 90% < 0,92 m |
+| nossas bordas de asfalto × bordas deles | 0,43 m mediana |
+| nossa borda de fora da zebra × bordas deles | 1,00 m (a deles é a linha; a zebra fica ~0,8 m além) |
+| lado esquerdo/direito | concordam em 98% (1615 de 1651) — confirma a convenção de lados daqui |
+
+Entram só `edge` (borda marcada pelo piloto) e `auto` (troca de piso sob o
+pneu); `wall`, `runoff` e `straddle` ficam além da borda. O tipo é
+recalculado pelos votos, como o formato manda (manual vence inferido). Nomes
+casam pelo `official_name`, normalizado ("GP" × "Grand Prix", "(Reverse)" ×
+"Reverse"). A mesma versão não é importada duas vezes; a fonte fica
+registrada. Autopolis: de 18-27% para 100% da volta com borda medida,
+largura de 7,6 m (estimativa) para 12,4 m. Testes sem rede, com `baixar`
+falso.
+
+**A volta de saída do box ainda passava em sessões com muitas idas ao box.**
+O corte de 97% (de hoje cedo) é sobre a mediana das distâncias — e na sessão
+de Autopolis de 09/09 os pedaços curtos de volta eram maioria, a mediana caía
+para 4330 m, que é o comprimento das próprias voltas de saída (começando a
+67 km/h, no limitador). As quatro passavam como inteiras ao lado das de
+4600 m. Agora a mediana sai só das voltas com pelo menos 72% da maior.
+
+**O mapa desalinhava com uma volta de outro comprimento.** O corredor
+esticava todas as voltas até a mais longa; uma volta de 94% no meio
+desalinhava a linha média e os limites medidos caíam do lado errado dela
+(Autopolis 09/09: 55% de cobertura). Agora só as voltas a até 2% da mediana,
+esticadas até a mediana: 100%. E o resumo deixou de contar duas vezes os
+pontos da sessão aberta (`limites.juntar`).
+
+---
+
 ## 25/10/2026 — Limites da pista medidos pelos pneus
 
 **Defeito grave achado no caminho: nenhuma saída de pista era detectada.**

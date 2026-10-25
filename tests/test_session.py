@@ -46,6 +46,16 @@ class VoltasParciais(unittest.TestCase):
         ses.marcar_parciais(s)
         self.assertFalse(any(v.parcial for v in s.voltas))
 
+    def test_pedacos_curtos_nao_puxam_a_mediana(self):
+        # Autopolis, 09/09: fragmentos de volta eram maioria, a mediana caía
+        # para 4330 m e as voltas de saída do box (4330 m) passavam inteiras
+        s = _sessao_por_distancia([34, 4328, 1667, 34, 4337, 4598, 326, 34,
+                                   4330, 2228, 34, 4327, 4590, 4598, 4600,
+                                   4598, 176])
+        ses.marcar_parciais(s)
+        inteiras = [round(v.distancia_m) for v in s.voltas if not v.parcial]
+        self.assertEqual(inteiras, [4598, 4590, 4598, 4600, 4598])
+
     def test_pedaco_curto_continua_parcial(self):
         s = _sessao_por_distancia([660, 4040, 4045, 4038])
         ses.marcar_parciais(s)

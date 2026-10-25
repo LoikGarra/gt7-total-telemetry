@@ -1053,8 +1053,14 @@ def _corredor_da_sessao(sessao: Session, n: int = 260) -> Optional[Dict[str, Any
     voltas = sessao.voltas_incluidas
     if len(voltas) < 1:
         return None
-    ref = max(voltas, key=lambda v: v.distancia_m)
-    total = ref.distancia_m
+    # Só as voltas típicas, esticadas até o comprimento TÍPICO. Esticar
+    # todas até a mais longa desalinhava a linha média quando havia uma volta
+    # de outro comprimento no meio, e os limites medidos caíam do lado
+    # errado dela: Autopolis 09/09 cobria 55% da volta; assim, 100%.
+    dists = sorted(v.distancia_m for v in voltas)
+    total = dists[len(dists) // 2]
+    tipicas = [v for v in voltas if abs(v.distancia_m - total) <= 0.02 * total]
+    voltas = tipicas or voltas
     tracados, marcas = [], []
     for v in voltas:
         d = an.reamostrar(v, ["pos_x", "pos_z", "off_track"], n=n,
@@ -1072,9 +1078,10 @@ def _corredor_da_sessao(sessao: Session, n: int = 260) -> Optional[Dict[str, Any
     # mesma pista —, a borda medida substitui a estimada.
     try:
         pista = (sessao.pista or sessao.pista_auto or "").strip()
-        pontos = limites.pontos_da_pista(pista) if pista else []
-        pontos += [[e["x"], e["z"], e["lado"], e["tipo"]]
-                   for e in limites.eventos_da_sessao(sessao)]
+        pontos = limites.juntar(
+            limites.pontos_da_pista(pista) if pista else [],
+            [[e["x"], e["z"], e["lado"], e["tipo"]]
+             for e in limites.eventos_da_sessao(sessao)])
         return limites.aplicar(corr, pontos) if corr else corr
     except Exception:
         _reg.exception("falha ao aplicar os limites medidos")

@@ -542,6 +542,13 @@ def marcar_parciais(sessao: "Session", fracao: float = 0.97) -> int:
     dists = sorted(v.distancia_m for v in sessao.voltas if v.distancia_m > 50)
     if len(dists) < 3:
         return 0
+    # A mediana sai só das voltas compridas. Numa sessão com várias idas ao
+    # box (Autopolis, 09/09) os pedaços curtos eram maioria e puxavam a
+    # mediana para 4330 m — o comprimento justamente das voltas de saída do
+    # box, que então passavam como completas ao lado das de 4600 m.
+    longas = [d for d in dists if d >= 0.72 * dists[-1]]
+    if len(longas) >= 2:
+        dists = longas
     mediana = dists[len(dists) // 2]
     n = 0
     for v in sessao.voltas:

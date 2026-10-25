@@ -715,10 +715,22 @@ Atlanta, 0,8 m em Autopolis, medidos). No resto continua a **estimativa**
 antiga, pelo envelope das suas voltas — que tende a ser estreita: dava 6,7 m
 em Road Atlanta. O relatório diz quanto de cada lado é medido.
 
-É o limite **do jogo**, que é o que vale para a sua volta. Bases públicas da
-pista real (a TUM Racetrack Database, por exemplo) cobrem poucos circuitos,
-têm a largura tirada de satélite sem precisão declarada e medem o asfalto,
-não a linha do limite — por isso não são usadas.
+**Limites da comunidade.** O botão na aba Sessão baixa as bordas da pista
+levantadas por outros pilotos no projeto
+[gt7-datalogger-track-data](https://github.com/jbhoorasingh/gt7-datalogger-track-data)
+(domínio público, CC0), quando houver: 27 traçados hoje — Autopolis, Suzuka,
+Spa, Monza, Fuji, Laguna Seca, Mount Panorama, Deep Forest, Trial Mountain e
+outros; Road Atlanta ainda não. Eles medem do mesmo jeito, dirigindo, e
+batem com o que os seus pneus medem: em Autopolis, 0,46 m na mediana, lados
+concordando em 98%. Com eles, Autopolis passa de 18-27% para **100%** da
+volta com borda medida, e a largura de 7,6 m (estimativa) para 12,4 m. Entram
+só as bordas (`edge` e `auto`), não muros nem áreas de escape. As suas
+sessões continuam somando pontos por cima.
+
+É o limite **do jogo**, que é o que vale para a sua volta. Bases da pista
+real (a TUM Racetrack Database, por exemplo) cobrem poucos circuitos, têm a
+largura tirada de satélite sem precisão declarada e medem o asfalto, não a
+linha do limite — por isso não são usadas.
 
 ## Nome do carro
 
