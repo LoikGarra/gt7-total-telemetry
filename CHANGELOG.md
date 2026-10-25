@@ -10,6 +10,16 @@ mudança.
 
 ---
 
+## 25/10/2026 — Configuração perdia o IP e a pista
+
+`save_config` gravava o dicionário recebido por cima do arquivo. Conectar
+gravava só `ip` e `packet_type`, apagando a pista salva; trocar o tipo de
+pacote gravava só `packet_type`, apagando o **IP**. Apareceu porque um teste
+com o simulador (`--ip 127.0.0.1`) trocou o IP do PS5 salvo e levou a pista
+junto. Agora `save_config` mescla com o que já está no arquivo.
+
+---
+
 ## 05/10/2026 — Python 3.14, Tk 9 e anthropic 1.x
 
 Projeto levado para um computador novo, com Python 3.14.7 (que traz o Tk 9.0)

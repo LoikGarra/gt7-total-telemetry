@@ -79,9 +79,16 @@ def load_config() -> Dict[str, Any]:
 
 
 def save_config(cfg: Dict[str, Any]) -> None:
+    """Atualiza só as chaves passadas; o resto do arquivo fica como estava.
+
+    Antes gravava `cfg` por cima: conectar apagava a pista salva e trocar o
+    tipo de pacote apagava o IP.
+    """
+    atual = load_config() if os.path.exists(CONFIG_PATH) else {}
+    atual.update(cfg)
     try:
         with open(CONFIG_PATH, "w", encoding="utf-8") as fh:
-            json.dump(cfg, fh, indent=2)
+            json.dump(atual, fh, indent=2)
     except OSError as exc:
         # Sem isto o IP some a cada abertura e nao ha pista do motivo.
         _reg.error("nao foi possivel gravar %s: %s", CONFIG_PATH, exc)
