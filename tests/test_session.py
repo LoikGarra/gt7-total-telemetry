@@ -62,5 +62,102 @@ class VoltasParciais(unittest.TestCase):
         self.assertTrue(s.voltas[0].parcial)
 
 
+def _pacote(pid, volta, vel_kmh=180.0, total_voltas=0, ultima_ms=-1,
+            capacidade=100.0):
+    """Um pacote decodificado com os campos que o gravador lê."""
+    d = {"packet_id": pid, "lap_count": volta, "total_laps": total_voltas,
+         "last_lap_ms": ultima_ms, "speed_kmh": vel_kmh,
+         "speed_mps": vel_kmh / 3.6, "car_code": 1, "car_name": "Teste",
+         "car_category_str": "Gr.4", "packet_type": "C",
+         "flags_decoded": {"car_on_track": True}, "fuel_level": 50.0,
+         "fuel_capacity": capacidade, "surface_type_str": "TTTT"}
+    for k in ("position_x", "position_y", "position_z", "engine_rpm",
+              "current_gear", "throttle_pct", "brake_pct", "clutch",
+              "rotation_yaw", "angular_velocity_y", "boost_kpa",
+              "ride_height_mm", "water_temp", "oil_temp", "oil_pressure"):
+        d[k] = 0.0
+    for r in ("fl", "fr", "rl", "rr"):
+        d["tyre_temp_" + r] = d["slip_ratio_" + r] = d["susp_height_" + r] = 0.0
+    return d
+
+
+def _gravar(voltas, total_voltas=0, parado_no_inicio=False, capacidade=100.0):
+    """Grava `voltas` voltas de 10 s pelo SessionRecorder."""
+    rec = ses.SessionRecorder("Teste")
+    rec.iniciar()
+    pid = 0
+    for v in range(0, voltas + 1):
+        # largada parada: 2 s parado no grid ANTES da volta normal — a volta
+        # 1 de verdade é mais longa, não mais curta (o grid fica atrás da
+        # linha)
+        parada = 120 if parado_no_inicio and v == 1 else 0
+        for k in range(600 + parada):
+            rec.alimentar(_pacote(pid, v, 0.0 if k < parada else 180.0,
+                                  total_voltas, 10000 if v > 1 else -1,
+                                  capacidade))
+            pid += 1
+    return rec.encerrar()
+
+
+class Largada(unittest.TestCase):
+
+    def test_volta_1_de_corrida_sai_das_contas(self):
+        s = _gravar(3, total_voltas=10)
+        v1 = next(v for v in s.voltas if v.numero == 1)
+        self.assertIn("largada", v1.flags)
+        self.assertFalse(v1.incluida)
+        v2 = next(v for v in s.voltas if v.numero == 2)
+        self.assertNotIn("largada", v2.flags)
+
+    def test_fora_de_corrida_a_volta_1_vale(self):
+        s = _gravar(3, total_voltas=0)
+        v1 = next(v for v in s.voltas if v.numero == 1)
+        self.assertNotIn("largada", v1.flags)
+        self.assertTrue(v1.incluida)
+
+    def test_volta_que_comeca_parada(self):
+        # sessão antiga, sem a informação de corrida: a largada parada basta
+        s = _gravar(3, total_voltas=0, parado_no_inicio=True)
+        v1 = next(v for v in s.voltas if v.numero == 1)
+        self.assertIn("largada", v1.flags)
+        self.assertFalse(v1.incluida)
+
+    def test_reincluir_a_mao_e_respeitado(self):
+        s = _gravar(3, total_voltas=0, parado_no_inicio=True)
+        v1 = next(v for v in s.voltas if v.numero == 1)
+        v1.incluida = True                    # o piloto quis a volta de volta
+        ses.marcar_largadas(s)
+        self.assertTrue(v1.incluida)
+
+
+class Tanque(unittest.TestCase):
+
+    def test_capacidade_vem_do_pacote_e_e_gravada(self):
+        s = _gravar(2, capacidade=65.0)
+        self.assertEqual(s.tanque_l, 65.0)
+        import tempfile
+        caminho = os.path.join(tempfile.mkdtemp(), "t.db")
+        ses.salvar(s, caminho)
+        self.assertEqual(ses.carregar(caminho).tanque_l, 65.0)
+
+    def test_eletrico_nao_tem_tanque(self):
+        self.assertEqual(_gravar(2, capacidade=0.0).tanque_l, 0.0)
+
+    def test_sessao_antiga_abre_sem_tanque(self):
+        import sqlite3
+        import tempfile
+        caminho = os.path.join(tempfile.mkdtemp(), "antiga.db")
+        ses.salvar(_gravar(2), caminho)
+        con = sqlite3.connect(caminho)        # tira a coluna nova, como antes
+        con.execute("CREATE TABLE s2 AS SELECT criada_em, pista, pneu, notas, "
+                    "car_code, car_name, packet_type, car_category, pista_auto, "
+                    "pista_confianca, encerrada_em FROM sessao")
+        con.execute("DROP TABLE sessao")
+        con.execute("ALTER TABLE s2 RENAME TO sessao")
+        con.commit()
+        con.close()
+        self.assertEqual(ses.carregar(caminho).tanque_l, 0.0)
+
+
 if __name__ == "__main__":
     unittest.main()

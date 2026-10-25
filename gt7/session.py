@@ -70,6 +70,7 @@ FLAGS_VOLTA = {
     "outro": "outro problema",
     "incompleta": "gravação incompleta",
     "mapeamento": "volta de mapeamento de limites",
+    "largada": "largada (começou parada ou no grid)",
 }
 
 
@@ -118,6 +119,7 @@ class Lap:
         self.flags: List[str] = []  # ver FLAGS_VOLTA
         self.nota: str = ""
         self.pneu: str = ""         # composto deste stint, informado por você
+        self.em_corrida = False     # gravada numa corrida (total de voltas > 0)
 
     def rotulo_flags(self) -> str:
         return ", ".join(FLAGS_VOLTA.get(f, f) for f in self.flags)
@@ -187,6 +189,8 @@ class Session:
         self.car_code: int = -1
         self.car_name: str = ""
         self.car_category: str = ""        # Gr.3, Gr.X... (vem no pacote C)
+        # capacidade do tanque do carro, do pacote (0 = não informado/elétrico)
+        self.tanque_l: float = 0.0
         self.packet_type: str = ""
         self.pista_auto: str = ""          # palpite do reconhecimento automático
         self.pista_confianca: float = 0.0
@@ -272,6 +276,7 @@ class SessionRecorder:
             self._volta_atual = None
         marcar_parciais(self.sessao)
         marcar_incompletas(self.sessao)
+        marcar_largadas(self.sessao)
         return self.sessao
 
     # ---- alimentação ---------------------------------------------------
@@ -290,6 +295,8 @@ class SessionRecorder:
                 self.sessao.car_name = d.get("car_name", "")
                 self.sessao.car_category = d.get("car_category_str", "")
                 self.sessao.packet_type = d["packet_type"]
+            if not self.sessao.tanque_l and d.get("fuel_capacity", 0) > 0:
+                self.sessao.tanque_l = float(d["fuel_capacity"])
 
             lap = d["lap_count"]
             pid = d["packet_id"]
@@ -308,9 +315,14 @@ class SessionRecorder:
                     # o tempo oficial da volta que acabou vem em last_lap_ms
                     if d["last_lap_ms"] > 0:
                         self._volta_atual.tempo_ms = d["last_lap_ms"]
+                    if (self._volta_atual.numero == 1
+                            and self._volta_atual.em_corrida):
+                        _marcar_largada(self._volta_atual)
                     self.sessao.voltas.append(self._volta_atual)
                 self._ultimo_lap_count = lap
                 self._volta_atual = Lap(lap)
+                # numa corrida a volta 1 começa no grid, não na linha
+                self._volta_atual.em_corrida = d.get("total_laps", 0) > 0
                 self._dist = 0.0
                 self._t0_ms = self._tempo_ms(d)
                 # no modo "uma volta só", para assim que a primeira volta
@@ -378,7 +390,7 @@ def salvar(sessao: Session, caminho: Optional[str] = None) -> str:
         criada_em TEXT, pista TEXT, pneu TEXT, notas TEXT,
         car_code INTEGER, car_name TEXT, packet_type TEXT,
         car_category TEXT, pista_auto TEXT, pista_confianca REAL,
-        encerrada_em TEXT)""")
+        encerrada_em TEXT, tanque_l REAL)""")
     cur.execute("""CREATE TABLE volta (
         id INTEGER PRIMARY KEY, numero INTEGER, tempo_ms INTEGER,
         incluida INTEGER, parcial INTEGER, flags TEXT, nota TEXT,
@@ -386,12 +398,13 @@ def salvar(sessao: Session, caminho: Optional[str] = None) -> str:
     cols = ", ".join("%s %s" % (n, t) for n, t in CHANNELS)
     cur.execute("CREATE TABLE amostra (volta_id INTEGER, %s)" % cols)
 
-    cur.execute("INSERT INTO sessao VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+    cur.execute("INSERT INTO sessao VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
                 (sessao.criada_em.isoformat(), sessao.pista, sessao.pneu,
                  sessao.notas, sessao.car_code, sessao.car_name,
                  sessao.packet_type, sessao.car_category, sessao.pista_auto,
                  sessao.pista_confianca,
-                 sessao.encerrada_em.isoformat() if sessao.encerrada_em else None))
+                 sessao.encerrada_em.isoformat() if sessao.encerrada_em else None,
+                 sessao.tanque_l or 0.0))
 
     marcadores = ",".join("?" * (len(CHANNELS) + 1))
     for v in sessao.voltas:
@@ -451,6 +464,7 @@ def carregar(caminho: str) -> Session:
     s.car_category = linha.get("car_category") or ""
     s.pista_auto = linha.get("pista_auto") or ""
     s.pista_confianca = linha.get("pista_confianca") or 0.0
+    s.tanque_l = linha.get("tanque_l") or 0.0       # sessões antigas: não tem
     if linha.get("encerrada_em"):
         s.encerrada_em = datetime.fromisoformat(linha["encerrada_em"])
     s.caminho = caminho
@@ -484,6 +498,7 @@ def carregar(caminho: str) -> Session:
     _consertar_tempos(s)
     marcar_parciais(s)
     marcar_incompletas(s)
+    marcar_largadas(s)
     return s
 
 
@@ -554,6 +569,35 @@ def marcar_parciais(sessao: "Session", fracao: float = 0.97) -> int:
     for v in sessao.voltas:
         if not v.parcial and v.distancia_m < mediana * fracao:
             v.parcial = True
+            n += 1
+    return n
+
+
+def _marcar_largada(v: "Lap") -> None:
+    if "largada" not in v.flags:
+        v.flags.append("largada")
+        v.incluida = False
+
+
+def marcar_largadas(sessao: "Session", vel_kmh: float = 15.0,
+                    janela: int = 180) -> int:
+    """Marca a volta inteira que começa com o carro parado.
+
+    Volta 1 de corrida começa no grid — mais longa que a volta (o grid fica
+    atrás da linha) e com largada parada, então não é volta lançada e não
+    pode entrar na melhor volta, na média nem na estratégia. O gravador
+    marca pela informação do pacote (corrida = total de voltas > 0); isto
+    cobre as sessões antigas e qualquer outra volta inteira que comece
+    parada (saída do box com o box depois da linha). Nas sessões gravadas
+    até 25/10/2026, volta inteira nenhuma começou abaixo de 94 km/h.
+    """
+    i_v = CHANNEL_IDX["speed_kmh"]
+    n = 0
+    for v in sessao.voltas:
+        if v.parcial or "largada" in v.flags or not v.amostras:
+            continue
+        if min(a[i_v] for a in v.amostras[:janela]) < vel_kmh:
+            _marcar_largada(v)
             n += 1
     return n
 

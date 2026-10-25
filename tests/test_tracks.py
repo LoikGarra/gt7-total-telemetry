@@ -69,5 +69,106 @@ class ContarCurvas(unittest.TestCase):
         self.assertEqual(tracks.contar_curvas([], 3000), 0)
 
 
+def _volta_sobre(seq, ruido=0.0, semente=1):
+    """Uma volta que passa pelas células do traçado, um ponto a cada ~4 m,
+    com um desvio lateral aleatório de até `ruido` metros."""
+    import random
+    r = random.Random(semente)
+    seq = list(seq) + list(seq[:1])
+    pts = []
+    for (x0, z0), (x1, z1) in zip(seq, seq[1:]):
+        for k in range(4):
+            pts.append((x0 + (x1 - x0) * k / 4.0 + r.uniform(-ruido, ruido),
+                        z0 + (z1 - z0) * k / 4.0 + r.uniform(-ruido, ruido)))
+    return pts
+
+
+class CatalogoInteiro(unittest.TestCase):
+
+    def test_comprimento_com_casa_decimal_nao_some(self):
+        # int("2977.0") falhava e 11 de 122 pistas eram descartadas
+        tracks._pistas = None
+        nomes = {p["nome"] for p in tracks.catalogo()}
+        self.assertEqual(len(nomes), 122)
+        for n in ("Lake Louise Long Track", "Watkins Glen Short Course",
+                  "Circuit de Barcelona-Catalunya National"):
+            self.assertIn(n, nomes)
+
+    def test_grafias_de_fontes_diferentes(self):
+        n = tracks.normalizar_nome
+        self.assertEqual(n("Autódromo de Interlagos"), n("Autodromo de Interlagos"))
+        self.assertEqual(n("Nürburgring Nordeschleife"), n("Nurburgring Nordschleife"))
+        self.assertEqual(n("24 Heures du Mans race track, no chicane"),
+                         n("24 Heures du Mans Racing Circuit No Chicane"))
+        self.assertEqual(n("Circuit de Saint-Croix - A"), n("Circuit de Sainte-Croix - A"))
+        self.assertEqual(n("Watkins Glen International"), n("Watkins Glen Short Course"))
+
+
+@unittest.skipUnless(tracks.tracados(), "sem dados/tracados_gt_telemetry.json")
+class PelaPosicao(unittest.TestCase):
+    """Reconhecimento pela posição contra os 85 traçados do gt-telemetry."""
+
+    def _tracado(self, nome):
+        return next(t for t in tracks.tracados() if t["nome"] == nome)
+
+    def test_celula_trunca_para_zero_como_no_gt_telemetry(self):
+        self.assertEqual(tracks.celula(-15.9, 15.9), (0, 0))
+        self.assertEqual(tracks.celula(-17.0, 31.0), (-16, 16))
+        self.assertEqual(tracks.celula(32.0, -768.5), (32, -768))
+
+    def test_todos_os_tracados_se_reconhecem(self):
+        for t in tracks.tracados():
+            r = tracks.identificar_por_posicao([_volta_sobre(t["seq"])])
+            self.assertEqual(r[0]["nome_catalogo"],
+                             tracks._nome_no_catalogo(t["nome"]), t["nome"])
+
+    def test_road_atlanta_com_desvio_de_tracado(self):
+        # regressão: pelo comprimento e curvas saía como Willow Springs
+        t = self._tracado("Michelin Raceway Road Atlanta")
+        r = tracks.identificar_por_posicao([_volta_sobre(t["seq"], ruido=8.0)])
+        self.assertEqual(r[0]["nome_catalogo"], "Michelin Raceway Road Atlanta")
+        self.assertTrue(r[0]["aceito"])
+        self.assertGreater(r[0]["sentido"], 0.9)
+
+    def test_tracado_curto_nao_se_confunde_com_o_longo(self):
+        t = self._tracado("Autopolis International Racing Course")
+        r = tracks.identificar_por_posicao([_volta_sobre(t["seq"])])
+        curto = next(c for c in r if "Short" in c["nome"])
+        self.assertEqual(r[0]["nome"], "Autopolis International Racing Course")
+        self.assertLess(curto["confianca"], 0.8)
+
+    def test_ao_contrario_vira_a_versao_reverse_do_catalogo(self):
+        t = self._tracado("Lake Louise Long Track")
+        r = tracks.identificar_por_posicao([_volta_sobre(t["seq"][::-1])])
+        self.assertEqual(r[0]["nome_catalogo"], "Lake Louise Long Track Reverse")
+        self.assertTrue(r[0]["aceito"])
+
+    def test_sentidos_opostos_no_mesmo_lugar(self):
+        t = self._tracado("Tokyo Expressway - Central Clockwise")
+        ida = tracks.identificar_por_posicao([_volta_sobre(t["seq"])])
+        volta = tracks.identificar_por_posicao([_volta_sobre(t["seq"][::-1])])
+        self.assertEqual(ida[0]["nome"], "Tokyo Expressway - Central Clockwise")
+        self.assertEqual(volta[0]["nome"], "Tokyo Expressway - Central Counterclockwise")
+        self.assertTrue(ida[0]["aceito"] and volta[0]["aceito"])
+
+    def test_ao_contrario_sem_versao_invertida_nao_e_aceito(self):
+        t = self._tracado("Michelin Raceway Road Atlanta")
+        r = tracks.identificar_por_posicao([_volta_sobre(t["seq"][::-1])])
+        self.assertFalse(r[0]["aceito"])
+        self.assertIn("sentido contrário", r[0]["motivo"])
+
+    def test_variantes_quase_iguais_pedem_confirmacao(self):
+        t = self._tracado("Autodromo Nazionale Monza")
+        r = tracks.identificar_por_posicao([_volta_sobre(t["seq"])])
+        self.assertEqual(r[0]["nome"], "Autodromo Nazionale Monza")
+        self.assertFalse(r[0]["aceito"])        # a sem chicane fica a 0,02
+
+    def test_pouco_dado_nao_decide(self):
+        t = self._tracado("Michelin Raceway Road Atlanta")
+        self.assertEqual(tracks.identificar_por_posicao([_volta_sobre(t["seq"])[:50]]), [])
+        r = tracks.identificar_por_posicao([_volta_sobre(t["seq"])[:300]])
+        self.assertFalse(r[0]["aceito"])
+
+
 if __name__ == "__main__":
     unittest.main()

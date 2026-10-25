@@ -789,19 +789,32 @@ class App(tk.Tk):
         # mediana
         ref = min(voltas, key=lambda v: abs(v.distancia_m - comp))
         pontos = an.tracado(ref, passo=2)
-        # A reta mais longa e o desnível valem 0,48 da confiança — quase
-        # metade. Sem passá-los, `identificar` pula os dois blocos e decide
-        # só por comprimento e número de curvas, que é o que confundia
-        # Autopolis com Deep Forest.
+        # Primeiro pela POSIÇÃO, contra os traçados de referência: acerta os
+        # 85 traçados que a base tem (Road Atlanta inclusive, que pelo
+        # comprimento e pelas curvas saía como Willow Springs).
+        candidatos = []
         try:
-            candidatos = tracks.identificar(
-                comp, curvas, pontos,
-                reta_maior=med.get("reta_maior", 0.0),
-                desnivel=med.get("desnivel", 0.0))
+            candidatos = tracks.identificar_por_posicao(
+                [an.tracado(v, passo=2) for v in voltas])
         except Exception:
-            _reg.exception("falha ao identificar a pista "
-                           "(%.0f m, %d curvas)", comp, curvas)
-            return
+            _reg.exception("falha ao identificar a pista pela posição")
+        for c in candidatos:
+            c["nome"] = c.get("nome_catalogo") or c["nome"]
+        # Pista fora da base (ou nota baixa): pelo comprimento, curvas, reta
+        # e desnível contra o catálogo, como antes. A reta mais longa e o
+        # desnível valem 0,48 da confiança — sem passá-los, `identificar`
+        # decide só por comprimento e curvas, o que confundia Autopolis com
+        # Deep Forest.
+        if not candidatos or candidatos[0]["confianca"] < 0.8:
+            try:
+                candidatos = tracks.identificar(
+                    comp, curvas, pontos,
+                    reta_maior=med.get("reta_maior", 0.0),
+                    desnivel=med.get("desnivel", 0.0))
+            except Exception:
+                _reg.exception("falha ao identificar a pista "
+                               "(%.0f m, %d curvas)", comp, curvas)
+                return
         if not candidatos:
             _reg.info("pista nao reconhecida: %.0f m, %d curvas, "
                       "reta maior %.0f m", comp, curvas,
@@ -815,6 +828,16 @@ class App(tk.Tk):
 
         if sessao.pista:      # você já informou: só aprende a assinatura
             tracks.registrar(sessao.pista, comp, curvas, pontos)
+            return
+        if melhor.get("aceito"):
+            # Pela posição, com folga sobre o segundo e no sentido certo: não
+            # há o que perguntar. (Variantes quase iguais — com e sem chicane
+            # — não passam na folga e caem na pergunta abaixo.)
+            sessao.pista = melhor["nome"]
+            self.var_pista.set(melhor["nome"])
+            tracks.registrar(melhor["nome"], comp, curvas, pontos)
+            self.lbl_status.configure(text="Pista reconhecida pela posição: %s"
+                                           % melhor["nome"])
             return
         opcoes = "\n".join("  %s (%.0f%%) — %s" % (c["nome"], c["confianca"] * 100,
                                                    c["motivo"])

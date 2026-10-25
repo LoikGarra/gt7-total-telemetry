@@ -188,11 +188,15 @@ class PainelSessao(Rolavel):
 
         # voltas que o programa tirou sozinho: sem isso a volta some do
         # relatório e o piloto fica sem saber por quê
-        auto_fora = [v for v in sessao.voltas if "incompleta" in v.flags]
+        auto_fora = [v for v in sessao.voltas
+                     if ("incompleta" in v.flags or "largada" in v.flags)
+                     and not v.incluida]
         if auto_fora:
             self.nota("Fora do relatório automaticamente: "
                       + "; ".join("volta %d (%s)"
                                   % (v.numero,
+                                     "largada: começou parada ou no grid"
+                                     if "largada" in v.flags else
                                      "sem tempo válido do jogo"
                                      if v.tempo_ms <= 0 else
                                      "faltam %.1f s de telemetria"
@@ -1229,7 +1233,8 @@ class PainelEstrategia(ttk.Frame):
     # sessões
     # ------------------------------------------------------------------
     def mostrar(self, sessao: Optional[Session]):
-        if sessao is not self.sessao:
+        nova = sessao is not self.sessao
+        if nova:
             self._outras = []
         self.sessao = sessao
         self._ultimo = None
@@ -1245,6 +1250,12 @@ class PainelEstrategia(ttk.Frame):
                     # preferência estragada não pode impedir a aba de abrir
                     _reg.exception("preferências da estratégia ilegíveis "
                                    "para %r", pista)
+        # O tanque é do carro, e o pacote diz qual é: vale mais que um valor
+        # guardado para outra sessão. Só ao trocar de sessão — a aba é
+        # remontada a cada clique numa volta, e o que você digitou fica.
+        tanque = getattr(sessao, "tanque_l", 0.0) if sessao is not None else 0.0
+        if nova and tanque > 0:
+            self.var_tanque.set("%g" % round(tanque, 1))
         self._recalcular_modelos()
 
     # ------------------------------------------------------------------
@@ -1393,9 +1404,12 @@ class PainelEstrategia(ttk.Frame):
         self._modelos = (est.modelos_das_sessoes(sessoes, formas=self._formas())
                          if sessoes else {})
         n = len(sessoes)
+        tanque = getattr(self.sessao, "tanque_l", 0.0) if self.sessao else 0.0
         self.lbl_sessoes.configure(
-            text="" if not n else "treino de %d sessão(ões): %s"
-                 % (n, ", ".join(sorted(self._modelos)) or "nenhum pneu rotulado"))
+            text="" if not n else "treino de %d sessão(ões): %s%s"
+                 % (n, ", ".join(sorted(self._modelos)) or "nenhum pneu rotulado",
+                    "  ·  tanque do carro: %g L" % round(tanque, 1)
+                    if tanque > 0 else ""))
         self._desenhar_pneus()
         if self.sessao is None:
             ttk.Label(self.area.corpo, foreground=MUTED,

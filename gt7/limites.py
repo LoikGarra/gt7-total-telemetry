@@ -32,6 +32,7 @@ import os
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from . import log
+from . import tracks
 from .session import CHANNEL_IDX, Lap, Session
 
 _reg = log.obter("limites")
@@ -254,15 +255,7 @@ def _baixar_json(url: str, timeout: float = 30.0) -> Any:
         return json.loads(resp.read().decode("utf-8"))
 
 
-def normalizar_nome(nome: str) -> str:
-    """Nome de pista comparável entre o catálogo daqui e o deles.
-
-    Diferenças vistas: "Grand Prix Layout" × "GP Layout", "BB Raceway
-    Reverse" × "BB Raceway (Reverse)", "Rallycross" × "Rallycross Layout".
-    """
-    n = (nome or "").lower().replace("grand prix", "gp")
-    n = "".join(c for c in n if c.isalnum())
-    return n[:-len("layout")] if n.endswith("layout") else n
+normalizar_nome = tracks.normalizar_nome   # mora em tracks; mantido aqui por compatibilidade
 
 
 def indice_comunidade(baixar=_baixar_json) -> List[Dict[str, Any]]:

@@ -35,6 +35,9 @@ DATA_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__
 COURSE_CSV = os.path.join(DATA_DIR, "course.csv")
 CONHECIDAS = os.path.join(DATA_DIR, "pistas_conhecidas.json")
 COURSE_URL = "https://ddm999.github.io/gt7info/data/db/course.csv"
+# traçados de referência do gt-telemetry (MIT); ver helper/atualizar_tracados.py
+TRACADOS_JSON = os.path.join(DATA_DIR, "tracados_gt_telemetry.json")
+TRACADOS_LICENCA = os.path.join(DATA_DIR, "LICENCA-gt-telemetry.txt")
 
 # largura típica de um carro de corrida; usada para converter a linha percorrida
 # na faixa que o carro realmente ocupa
@@ -56,19 +59,25 @@ def catalogo() -> List[Dict[str, Any]]:
     try:
         with open(COURSE_CSV, newline="", encoding="utf-8") as fh:
             for linha in csv.DictReader(fh):
+                # As pistas novas vêm com "2977.0" no comprimento, e
+                # int("2977.0") falha: 11 de 122 linhas (Watkins Glen,
+                # Lake Louise, três de Catalunya) eram descartadas em
+                # silêncio e nunca podiam ser reconhecidas.
                 try:
                     out.append({
-                        "id": int(linha["ID"]),
+                        "id": int(float(linha["ID"])),
                         "nome": linha["Name"].strip(),
                         "categoria": linha.get("Category", ""),
-                        "comprimento": int(linha["Length"] or 0),
-                        "reta_maior": int(linha.get("LongestStraight") or 0),
+                        "comprimento": int(float(linha["Length"] or 0)),
+                        "reta_maior": int(float(linha.get("LongestStraight") or 0)),
                         "desnivel": float(linha.get("ElevationDiff") or 0),
-                        "curvas": int(linha.get("NumCorners") or 0),
-                        "oval": (linha.get("IsOval") or "0") == "1",
-                        "invertida": (linha.get("IsReverse") or "0") == "1",
+                        "curvas": int(float(linha.get("NumCorners") or 0)),
+                        "oval": (linha.get("IsOval") or "0") in ("1", "1.0"),
+                        "invertida": (linha.get("IsReverse") or "0") in ("1", "1.0"),
                     })
-                except (ValueError, KeyError):
+                except (ValueError, KeyError) as exc:
+                    _reg.warning("linha do catálogo de pistas ignorada (%s): %r",
+                                 exc, linha.get("Name"))
                     continue
     except OSError as exc:
         # Sem a base o reconhecimento de pista simplesmente nunca acerta.
@@ -256,6 +265,228 @@ def medir_voltas(voltas: Sequence[Any]) -> Dict[str, Any]:
             "reta_maior": mediana("reta_maior"),
             "desnivel": mediana("desnivel"),
             "n_voltas": len(medidas)}
+
+
+# Grafias diferentes do mesmo traçado entre o course.csv e as outras fontes
+# (já sem acento, minúsculas e só letras e números). "Watkins Glen
+# International" é a Short Course: 3896 m contra 3942 m no catálogo.
+_APELIDOS = (
+    ("racetrack", "racingcircuit"),            # 24 Heures du Mans
+    ("center", "centre"),                      # Autodrome Lago Maggiore
+    ("saintcroix", "saintecroix"),             # Circuit de Sainte-Croix
+    ("gilesvilleneuve", "gillesvilleneuve"),   # Circuit Gilles-Villeneuve
+    ("nordeschleife", "nordschleife"),         # Nürburgring
+    ("watkinsgleninternational", "watkinsglenshortcourse"),
+)
+
+
+def normalizar_nome(nome: str) -> str:
+    """Nome de pista comparável entre catálogos de fontes diferentes.
+
+    Diferenças vistas: "Grand Prix Layout" × "GP Layout", "BB Raceway
+    Reverse" × "BB Raceway (Reverse)", "Rallycross" × "Rallycross Layout",
+    "Autódromo" × "Autodromo", "Nürburgring" × "Nurburgring", e as grafias
+    de `_APELIDOS`.
+    """
+    import unicodedata
+    n = unicodedata.normalize("NFKD", nome or "")
+    n = "".join(c for c in n if not unicodedata.combining(c))
+    n = n.lower().replace("grand prix", "gp")
+    n = "".join(c for c in n if c.isalnum())
+    for velho, novo in _APELIDOS:
+        n = n.replace(velho, novo)
+    return n[:-len("layout")] if n.endswith("layout") else n
+
+
+# ---------------------------------------------------------------------------
+# reconhecimento pela posição (traçados do gt-telemetry)
+# ---------------------------------------------------------------------------
+# As coordenadas do jogo são fixas para cada traçado, e o gt-telemetry
+# publica uma volta de cada um numa grade de 16 m. Conferido em 25/10/2026
+# com as sessões gravadas aqui: 97-98% das amostras na célula exata do
+# traçado certo (100% a até uma célula) e 3% no errado; a linha de largada
+# deles cai na célula onde as nossas voltas começam. É o que o comprimento,
+# as curvas e a reta não conseguiam: Road Atlanta saía como Willow Springs.
+GRADE_TRACADO = 16
+_tracados: Optional[List[Dict[str, Any]]] = None
+
+
+def recarregar_tracados() -> None:
+    global _tracados
+    _tracados = None
+
+
+def tracados() -> List[Dict[str, Any]]:
+    """Os traçados de referência, com as células prontas para consulta."""
+    global _tracados
+    if _tracados is None:
+        try:
+            with open(TRACADOS_JSON, "r", encoding="utf-8") as fh:
+                bruto = json.load(fh).get("tracados", [])
+        except FileNotFoundError:
+            bruto = []
+        except (OSError, ValueError) as exc:
+            _reg.error("não li %s: %s", TRACADOS_JSON, exc)
+            bruto = []
+        _tracados = []
+        for t in bruto:
+            seq = [tuple(c) for c in t.get("celulas", [])]
+            if not seq:
+                continue
+            indice: Dict[Tuple[int, int], int] = {}
+            for i, c in enumerate(seq):
+                indice.setdefault(c, i)
+            _tracados.append(dict(t, seq=seq, conjunto=set(seq), indice=indice))
+    return _tracados
+
+
+def celula(x: float, z: float) -> Tuple[int, int]:
+    """A célula do gt-telemetry: `int16(x/16)*16`, que trunca para zero.
+
+    (O truncamento faz a célula do zero ter 32 m de largura; é assim nos
+    dados deles, então tem de ser assim aqui.)
+    """
+    return (int(x / GRADE_TRACADO) * GRADE_TRACADO,
+            int(z / GRADE_TRACADO) * GRADE_TRACADO)
+
+
+def _vizinhas(c: Tuple[int, int]):
+    g = GRADE_TRACADO
+    for dx in (-g, 0, g):
+        for dz in (-g, 0, g):
+            yield (c[0] + dx, c[1] + dz)
+
+
+def _sentido(caminhos: Sequence[Sequence[Tuple[float, float]]],
+             t: Dict[str, Any]) -> float:
+    """~+1 se as voltas andam na ordem do traçado, ~-1 se ao contrário.
+
+    Cada amostra que cai numa célula do traçado vira a posição dela na
+    sequência, e soma-se o avanço COM SINAL entre posições seguidas (dando a
+    volta no fim da sequência). Uma volta inteira avança o traçado inteiro;
+    o vaivém de quem passa entre duas células se cancela na soma. Contar
+    passos para frente e para trás, em vez de somar, deixava esse vaivém
+    pesar igual e puxava o resultado para zero (0,62 numa volta certa com
+    traçado variando ±8 m).
+    """
+    n = len(t["seq"])
+    if n < 10 or not caminhos:
+        return 0.0
+    avanco = 0
+    for caminho in caminhos:
+        anterior = None
+        for x, z in caminho:
+            i = t["indice"].get(celula(x, z))
+            if i is None or i == anterior:
+                continue
+            if anterior is not None:
+                d = (i - anterior) % n
+                if d > n // 2:
+                    d -= n
+                if abs(d) <= n // 4:          # salto grande = cruzamento
+                    avanco += d
+            anterior = i
+    return max(-1.0, min(1.0, avanco / float(n * len(caminhos))))
+
+
+def identificar_por_posicao(caminhos: Sequence[Sequence[Tuple[float, float]]],
+                            limite: int = 5, minimo: float = 0.8,
+                            margem: float = 0.1) -> List[Dict[str, Any]]:
+    """Ranqueia os traçados pela posição das voltas. O primeiro é o melhor.
+
+    `caminhos`: uma lista de pontos (x, z) por volta, de voltas inteiras.
+    Duas medidas por traçado, combinadas em média harmônica:
+
+    - precisão: quanto das amostras cai no traçado (a até uma célula);
+    - cobertura: quanto do traçado as voltas percorreram.
+
+    Precisão sozinha não separa o traçado curto do longo que o contém (uma
+    volta no curto cai 100% dentro do longo); a cobertura separa. O `sentido`
+    separa as pistas que têm versão nos dois sentidos no mesmo lugar.
+    `aceito` diz se o primeiro passou da nota mínima com folga sobre o
+    segundo e no sentido certo.
+    """
+    refs = tracados()
+    contagem: Dict[Tuple[int, int], int] = {}
+    total = 0
+    for caminho in caminhos:
+        for x, z in caminho:
+            c = celula(x, z)
+            contagem[c] = contagem.get(c, 0) + 1
+            total += 1
+    if not refs or total < 100:
+        return []
+    perto_nossas = set()
+    for c in contagem:
+        perto_nossas.update(_vizinhas(c))
+
+    candidatos = []
+    for t in refs:
+        dentro = sum(k for c, k in contagem.items()
+                     if any(v in t["conjunto"] for v in _vizinhas(c)))
+        precisao = dentro / float(total)
+        if precisao < 0.3:
+            continue
+        cobertura = (sum(1 for c in t["conjunto"] if c in perto_nossas)
+                     / float(len(t["conjunto"])))
+        nota = (2 * precisao * cobertura / (precisao + cobertura)
+                if precisao + cobertura else 0.0)
+        candidatos.append({"nome": t["nome"], "id": t.get("id"),
+                           "comprimento": t.get("comprimento", 0),
+                           "precisao": precisao, "cobertura": cobertura,
+                           "confianca": round(nota, 3), "conhecida": False,
+                           "_t": t})
+    candidatos.sort(key=lambda c: -c["confianca"])
+    for c in candidatos[:3]:
+        c["sentido"] = _sentido(caminhos, c["_t"])
+    # duas versões no mesmo lugar (sentidos opostos): vence a do sentido certo
+    candidatos.sort(key=lambda c: (-round(c["confianca"], 2),
+                                   -c.get("sentido", 0.0)))
+    for c in candidatos:
+        t = c.pop("_t")
+        sentido = c.get("sentido")
+        c["nome_catalogo"] = _nome_no_catalogo(t["nome"])
+        contrario = sentido is not None and sentido <= -0.5
+        if contrario:
+            # o gt-telemetry tem um sentido só; o catálogo pode ter o outro
+            invertida = _no_catalogo(t["nome"] + " Reverse")
+            if invertida:
+                c["nome_catalogo"] = invertida
+                c["invertida"] = True
+        c["motivo"] = ("posição: %.0f%% das amostras no traçado, %.0f%% dele "
+                       "percorrido%s" % (100 * c["precisao"], 100 * c["cobertura"],
+                                         ", no sentido contrário" if contrario
+                                         else ""))
+    if candidatos:
+        a = candidatos[0]
+        b = candidatos[1] if len(candidatos) > 1 else None
+        folga = b is None or a["confianca"] - b["confianca"] >= margem
+        # mesmo lugar, sentidos opostos (Tokyo Expressway horário e
+        # anti-horário): o sentido da volta decide
+        gemeo = (b is not None and a.get("sentido", 0.0) >= 0.5
+                 and b.get("sentido", 0.0) <= -0.5)
+        sentido_ok = a.get("sentido", 1.0) >= -0.5 or a.get("invertida", False)
+        a["aceito"] = (a["confianca"] >= minimo and sentido_ok
+                       and (folga or gemeo))
+    return candidatos[:limite]
+
+
+def _nome_no_catalogo(nome: str) -> str:
+    """O nome do traçado como o catálogo daqui (course.csv) o escreve.
+
+    Estratégia e limites são guardados pelo nome da pista; o mesmo traçado
+    não pode ganhar dois nomes por vir de fontes diferentes.
+    """
+    return _no_catalogo(nome) or nome
+
+
+def _no_catalogo(nome: str) -> Optional[str]:
+    """O nome do catálogo que corresponde a `nome`, ou None se não houver."""
+    alvo = normalizar_nome(nome)
+    for p in catalogo():
+        if normalizar_nome(p["nome"]) == alvo:
+            return p["nome"]
+    return None
 
 
 def identificar(comprimento_m: float, curvas: int,

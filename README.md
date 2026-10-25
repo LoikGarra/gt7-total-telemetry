@@ -224,9 +224,13 @@ python gt7_relatorio.py --excluir 1 7 --abrir  # tira voltas e abre no navegador
 
 ### Voltas que o programa tira sozinho
 
-Três situações põem no relatório uma volta que não deveria estar lá, e todas
+Quatro situações põem no relatório uma volta que não deveria estar lá, e todas
 enganam porque a distância parece normal:
 
+- **Largada.** A volta 1 de uma corrida começa no grid, atrás da linha, e
+  parada: não é volta lançada. O gravador a marca quando o pacote diz que é
+  corrida (total de voltas maior que zero); nas sessões antigas, qualquer
+  volta inteira que comece com o carro parado ganha a mesma marcação.
 - **Volta de saída do box.** Começa no fim do pit lane, então é mais curta
   (87% em Road Atlanta) e o jogo dá a ela um "tempo de volta" impossível
   (1:19 numa pista de 1:26). Toda volta abaixo de 97% da distância típica
@@ -452,8 +456,12 @@ dados/
   maker.csv         base de fabricantes
   course.csv        base de 122 circuitos (nome, comprimento, curvas, oval)
   pistas_conhecidas.json   assinaturas das pistas que você já confirmou
+  tracados_gt_telemetry.json   85 traçados de referência (gt-telemetry, MIT)
+  LICENCA-gt-telemetry.txt     a licença desses traçados
+  limites_pistas.json   bordas medidas e importadas (criado sozinho)
 helper/
   atualizar_carros.py   rebaixa as bases após um update do jogo
+  atualizar_tracados.py rebaixa os traçados de referência
 sessoes/              sessões gravadas (.db) e relatórios (.html)
 tests/                testes automatizados: python -m unittest discover -s tests
 logs/                 registro de execução (criado sozinho, rotativo)
@@ -551,7 +559,7 @@ melhor.
 | Paradas obrigatórias / no máximo | regulamento de paradas |
 | Tempo de cada parada | **tudo** que a parada custa contra uma volta sem parar: entrar, trocar, abastecer, sair |
 | ± variação da parada | o quanto uma parada varia da outra |
-| Tanque, Consumo ×, Desgaste × | o carro e os multiplicadores do evento |
+| Tanque, Consumo ×, Desgaste × | o carro e os multiplicadores do evento. O tanque vem preenchido com a capacidade do carro, que o pacote informa (sessões gravadas a partir de 25/10/2026) |
 
 5. **Por pneu** (a tabela aparece com os pneus rotulados):
 
@@ -671,14 +679,35 @@ programa recusa separar e avisa.
 O **carro** sai direto do pacote (`car_code` traduzido pela base local) e a
 **categoria** (Gr.3, Gr.X e afins) vem do pacote C.
 
-A **pista** não existe no protocolo, então o programa a deduz de quatro
-grandezas que ele mede e que o catálogo oficial também traz: comprimento da
-volta, número de curvas (pela aceleração lateral), **reta mais longa** e
-**desnível** (pela altura no pacote). Comprimento sozinho não separa nada —
-99 das 111 pistas dividem faixa de 100 m com outra —, mas os quatro juntos
-resolvem. Ao encerrar a sessão ele mostra os palpites com confiança e motivo;
-quando você confirma, a **assinatura de forma** do traçado fica guardada em
-`dados/pistas_conhecidas.json` e nas próximas vezes o reconhecimento é imediato.
+A **pista** não existe no protocolo. O programa a reconhece, ao encerrar a
+sessão, de dois jeitos, nesta ordem:
+
+**1. Pela posição do carro.** As coordenadas do jogo são fixas para cada
+traçado, e o projeto [gt-telemetry](https://github.com/zetetos/gt-telemetry)
+(licença MIT) publica uma volta de **85 traçados** numa grade de 16 m — em
+`dados/tracados_gt_telemetry.json`, atualizável com
+`python helper/atualizar_tracados.py`. As suas voltas são comparadas a cada
+traçado por duas medidas: quanto das suas amostras cai nele e quanto dele você
+percorreu (a segunda é o que separa o traçado curto do longo que o contém). O
+**sentido** da volta separa as pistas que existem nos dois sentidos.
+
+| Medido | |
+|---|---|
+| sessões gravadas aqui (Road Atlanta, Autopolis ×2) | nota 1,000 no traçado certo, aceito |
+| os 85 traçados, cada um contra todos | 85 certos; 71 aceitos direto, 14 pedem confirmação (com/sem chicane, Spa/Spa 24h: diferem em poucos metros) |
+| os 36 que têm versão invertida, percorridos ao contrário | 36 viram a versão "Reverse" certa |
+
+Quando o reconhecimento é aceito (nota alta, folga sobre o segundo, sentido
+certo), a pista é preenchida sozinha. Senão, o programa mostra os palpites e
+pergunta.
+
+**2. Pelo catálogo**, para pista fora da base: comprimento da volta, número de
+curvas, **reta mais longa** e **desnível**, medidos e comparados ao catálogo
+oficial (`dados/course.csv`). Menos confiável — foi assim que Road Atlanta saiu
+como Willow Springs.
+
+Quando você confirma, a **assinatura de forma** do traçado também fica
+guardada em `dados/pistas_conhecidas.json`.
 
 ## Limites da pista no mapa
 
@@ -805,7 +834,14 @@ Ainda **sem nome definitivo**, mas descartados por medição: acelerador, freio,
 turbo, aceleração longitudinal, escorregamento de pneu, curso de suspensão,
 volante e rotação.
 
-**O que as fontes públicas dizem sobre 0x154:** nada. O PDTools do Nenkai —
+**Nomes que outros projetos dão a 0x154, e que as medições daqui não
+sustentam** (conferido em 25/10/2026): o gt7-datalogger chama de
+`engine_torque_norm` ("torque do motor normalizado", atribuído a engenharia
+reversa da comunidade); o gt-telemetry, de "possivelmente carga do motor". O
+teste decisivo acima contradiz os dois: carro imóvel, motor varrendo de 2621 a
+12964 rpm com acelerador e freio pisados, e o campo em zero. Fica sem nome.
+
+**O que as fontes públicas diziam sobre 0x154 antes disso:** nada. O PDTools do Nenkai —
 quem fez a engenharia reversa original — chama de `Unk7`, sem comentário. O
 gt7-udp chama de `UNKNOWNFLOAT11` e registra que "o pacote `~` ainda está sob
 pesquisa em andamento para determinar a função dos inteiros e floats

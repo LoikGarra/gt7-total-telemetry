@@ -10,6 +10,76 @@ mudança.
 
 ---
 
+## 25/10/2026 — Pista reconhecida pela posição; largada; tanque do carro
+
+Aprendido com dois projetos de telemetria do GT7 (zetetos/gt-telemetry, em
+Go, e jbhoorasingh/gt7-datalogger, em Python/React, os dois MIT) e conferido
+nos dados daqui antes de adotar.
+
+**Reconhecimento de pista pela posição** (`tracks.identificar_por_posicao`).
+O gt-telemetry publica uma volta de 85 traçados em coordenadas do jogo, numa
+grade de 16 m. São as mesmas coordenadas da nossa telemetria: 97-98% das
+amostras das nossas sessões na célula exata do traçado certo, 3% no errado, e
+a linha de largada deles na célula onde as nossas voltas começam. Os 85
+viraram `dados/tracados_gt_telemetry.json` (409 KB, com a licença ao lado;
+`helper/atualizar_tracados.py` rebaixa).
+
+- Nota = média harmônica de **precisão** (amostras no traçado, a até uma
+  célula) e **cobertura** (traçado percorrido). Precisão sozinha não separa o
+  curto do longo que o contém: Autopolis × Short Course dá 1,00 × 0,74.
+- **Sentido** pelo avanço líquido ao longo da sequência de células. A
+  primeira versão contava passos para frente e para trás; com o traçado
+  variando ±8 m o vaivém entre células puxava uma volta certa para 0,62. A
+  soma com sinal cancela o vaivém.
+- Aceito sozinho quando a nota passa de 0,8 com 0,1 de folga sobre o segundo,
+  ou quando o segundo é o mesmo lugar no sentido oposto (Tokyo Expressway).
+  Percorrido ao contrário, vira a versão "Reverse" do catálogo, se houver.
+- Cada traçado contra os 85: **85 certos**, 71 aceitos direto, 14 pedem
+  confirmação (com/sem chicane, Spa/Spa 24h — diferem menos que a grade).
+  Os 36 com versão invertida, ao contrário: 36 certos e aceitos.
+- No monitor vem antes do catálogo, que fica para pista fora da base. Aceito,
+  preenche a pista sem perguntar.
+
+Dois defeitos achados no caminho:
+
+- **11 das 122 pistas do catálogo nunca eram carregadas.** O `course.csv`
+  traz as pistas novas com "2977.0" no comprimento, `int("2977.0")` falhava,
+  e a linha era descartada em silêncio: Watkins Glen, as seis de Lake Louise,
+  três de Catalunya. Agora lê com `float` e avisa no log o que não ler.
+- **Nomes entre fontes** (`tracks.normalizar_nome`, que passou de `limites`
+  para `tracks`): sem acento ("Autódromo", "Nürburgring") e com as grafias de
+  cada fonte ("Center"/"Centre", "Saint"/"Sainte-Croix", "Giles"/"Gilles",
+  "Nordeschleife", "race track"/"Racing Circuit"). "Watkins Glen
+  International" é a Short Course (3896 m × 3942 m). 84 dos 85 traçados
+  casam com o catálogo; Sugo não está no nosso `course.csv`.
+
+**Largada** (flag `largada`, fora das contas). A volta 1 de corrida começa no
+grid — atrás da linha e parada —, e o gt7-datalogger a exclui; aqui ela
+entrava na melhor volta, na média e na estratégia. O gravador marca pela
+informação do pacote (`total_laps > 0`); `marcar_largadas` marca, nas sessões
+antigas, a volta inteira que começa abaixo de 15 km/h (nas sessões gravadas,
+nenhuma volta inteira começou abaixo de 94 km/h). Reincluir à mão é
+respeitado.
+
+**Tanque do carro.** O pacote traz a capacidade (`fuel_capacity`); a sessão
+passa a guardá-la (coluna `tanque_l`; sessões antigas abrem sem) e a aba
+Estratégia preenche o tanque com ela ao abrir a sessão — não a cada
+remontagem, para não desfazer o que o piloto digitar.
+
+**0x154:** o gt7-datalogger o chama de `engine_torque_norm` e o gt-telemetry
+de "possivelmente carga do motor"; o teste com o carro imóvel e o motor a
+12964 rpm (campo em zero) contradiz os dois. README atualizado; fica sem
+nome.
+
+Também visto e deixado para depois: replay provavelmente não grava (o bit 0
+das flags, que o gravador exige, é o `live` do gt-telemetry, falso em replay
+— a testar no console) e descoberta automática do console por broadcast.
+
+Testes: 106 (posição contra os 85 traçados, catálogo inteiro, grafias,
+largada, tanque).
+
+---
+
 ## 25/10/2026 — Limites da comunidade; voltas de saída que ainda passavam
 
 **Importador de levantamentos da comunidade** (`limites.importar_comunidade`,

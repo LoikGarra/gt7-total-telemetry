@@ -187,6 +187,21 @@ class PainelDaEstrategia(unittest.TestCase):
         finally:
             p.destroy()
 
+    def test_tanque_do_carro_preenche_o_campo(self):
+        memoria = {"Road Atlanta": {"tanque": "100"}}
+        p = self._painel_com_memoria(memoria)
+        try:
+            s = _sessao(MACIO, FOTO_MACIO, pista="Road Atlanta")
+            s.tanque_l = 65.0
+            p.mostrar(s)
+            self.assertEqual(p.var_tanque.get(), "65")    # o carro vale mais
+            self.assertIn("65 L", p.lbl_sessoes.cget("text"))
+            p.var_tanque.set("40")                       # o piloto mudou
+            p.mostrar(s)                                 # aba remontada
+            self.assertEqual(p.var_tanque.get(), "40")
+        finally:
+            p.destroy()
+
     def test_erro_de_regulamento_aparece(self):
         self._preencher_como_nas_fotos()
         self.p.var_pmin.set("40")
