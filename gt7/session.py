@@ -490,12 +490,19 @@ def _consertar_tempos(sessao: "Session") -> int:
     return consertadas
 
 
-def marcar_parciais(sessao: "Session", fracao: float = 0.72) -> int:
-    """Marca como parcial toda volta bem mais curta que a volta típica.
+def marcar_parciais(sessao: "Session", fracao: float = 0.97) -> int:
+    """Marca como parcial toda volta mais curta que a volta típica.
 
     O `lap_count` do GT7 reinicia quando você volta ao menu e entra de novo,
-    e a volta de entrada nos boxes fecha antes da linha. Sem isto, esses
-    pedaços entram como voltas completas e estragam a melhor volta e a média.
+    a volta de entrada nos boxes fecha antes da linha, e a volta de SAÍDA do
+    box começa no fim do pit lane. Sem isto, esses pedaços entram como voltas
+    completas e estragam a melhor volta e a média.
+
+    O corte era 72% e deixava passar justamente a volta de saída: em todas as
+    sessões reais daqui, toda volta entre 72% e 98,5% da típica era de saída
+    do box (Road Atlanta: 87%, "1:19.313" do fim do pit lane à linha; Autopolis:
+    ~95%, começando a 60 km/h do limitador). Volta completa de verdade nunca
+    ficou abaixo de 98,5%. 97% fica entre os dois.
     """
     dists = sorted(v.distancia_m for v in sessao.voltas if v.distancia_m > 50)
     if len(dists) < 3:

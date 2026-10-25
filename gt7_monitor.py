@@ -94,6 +94,17 @@ def save_config(cfg: Dict[str, Any]) -> None:
         _reg.error("nao foi possivel gravar %s: %s", CONFIG_PATH, exc)
 
 
+def ler_estrategia(pista: str) -> Optional[Dict[str, Any]]:
+    """O que foi digitado na aba Estratégia para esta pista, se houver."""
+    return (load_config().get("estrategia") or {}).get(pista or "")
+
+
+def gravar_estrategia(pista: str, estado: Dict[str, Any]) -> None:
+    por_pista = dict(load_config().get("estrategia") or {})
+    por_pista[pista or ""] = estado
+    save_config({"estrategia": por_pista})
+
+
 def format_value(field: proto.Field, value: Any) -> str:
     if isinstance(value, (bytes, bytearray)):
         txt = value.decode("ascii", "replace").replace("\x00", ".")
@@ -334,7 +345,10 @@ class App(tk.Tk):
 
         self.painel_sessao = ui_report.PainelSessao(self.tab_rel)
         self.painel_sessao.pack(fill="both", expand=True)
-        self.painel_estr = ui_report.PainelEstrategia(self.tab_estr)
+        self.painel_estr = ui_report.PainelEstrategia(
+            self.tab_estr, ses.listar_sessoes, ses.carregar,
+            ler_preferencias=ler_estrategia,
+            gravar_preferencias=gravar_estrategia)
         self.painel_estr.pack(fill="both", expand=True)
         self.painel_voltas = ui_report.PainelVoltas(self.tab_voltas)
         self.painel_voltas.pack(fill="both", expand=True)
@@ -669,15 +683,21 @@ class App(tk.Tk):
                       if v.amostras and v.distancia_m > 300]
         if not voltas:
             return
-        ref = max(voltas, key=lambda v: v.distancia_m)
-        comp = an.media([v.distancia_m for v in voltas])
-        curvas = len(an.detectar_curvas(ref))
+        # Mediana das voltas, não média nem uma volta só: a volta mais longa
+        # (que era a escolhida) costuma ser a do incidente — em Road Atlanta,
+        # 25/10, a volta 7 com 26 "curvas" fez a pista sair como Willow
+        # Springs — e uma volta de saída não marcada como parcial derrubava a
+        # média do comprimento.
+        med = tracks.medir_voltas(voltas)
+        comp, curvas = med["comprimento_m"], med["curvas"]
+        # o traçado vem da volta mais típica: a de comprimento mais perto da
+        # mediana
+        ref = min(voltas, key=lambda v: abs(v.distancia_m - comp))
         pontos = an.tracado(ref, passo=2)
         # A reta mais longa e o desnível valem 0,48 da confiança — quase
         # metade. Sem passá-los, `identificar` pula os dois blocos e decide
         # só por comprimento e número de curvas, que é o que confundia
         # Autopolis com Deep Forest.
-        med = tracks.medir(ref)
         try:
             candidatos = tracks.identificar(
                 comp, curvas, pontos,

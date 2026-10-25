@@ -132,6 +132,61 @@ class PainelDaEstrategia(unittest.TestCase):
         self.assertTrue(any(t.startswith("Tempo total estimado: 39:3")
                             for t in textos), textos)
 
+    def _painel_com_memoria(self, memoria):
+        p = ui_report.PainelEstrategia(
+            self.raiz, lambda: [], lambda c: None,
+            ler_preferencias=memoria.get,
+            gravar_preferencias=memoria.__setitem__)
+        p.pack()
+        return p
+
+    def test_valores_digitados_voltam_na_mesma_pista(self):
+        memoria = {}
+        a = self._painel_com_memoria(memoria)
+        try:
+            a.mostrar(self.macio)
+            a.var_voltas.set("27")
+            a.var_parada.set("33,4")
+            a._pneus[MACIO]["vida"].set("14")
+            a._pneus[MACIO]["obrig"].set(True)
+            a._novo_extra("pelotão", "0,4", "0,1", "volta")
+            a.calcular_agora()
+        finally:
+            a.destroy()
+        self.assertIn("Road Atlanta", memoria)
+
+        b = self._painel_com_memoria(memoria)
+        try:
+            b.mostrar(_sessao(MACIO, FOTO_MACIO, pista="Road Atlanta"))
+            self.assertEqual(b.var_parada.get(), "33,4")
+            self.assertEqual(b._pneus[MACIO]["vida"].get(), "14")
+            self.assertTrue(b._pneus[MACIO]["obrig"].get())
+            c = b.montar_corrida()
+            self.assertAlmostEqual(c.perda_pit_s, 33.4)
+            self.assertEqual(c.extras[0]["modo"], "volta")
+            self.assertAlmostEqual(c.extras[0]["valor_s"], 0.4)
+        finally:
+            b.destroy()
+
+    def test_outra_pista_tem_os_proprios_valores(self):
+        memoria = {"Suzuka": {"parada": "25", "voltas": "15"}}
+        p = self._painel_com_memoria(memoria)
+        try:
+            p.mostrar(_sessao(MACIO, FOTO_MACIO, pista="Suzuka"))
+            self.assertEqual(p.var_parada.get(), "25")
+            self.assertEqual(p.var_voltas.get(), "15")
+        finally:
+            p.destroy()
+
+    def test_memoria_estragada_nao_impede_a_aba(self):
+        memoria = {"Road Atlanta": {"pneus": "isto não é um dicionário"}}
+        p = self._painel_com_memoria(memoria)
+        try:
+            p.mostrar(self.macio)
+            self.assertIn(MACIO, p._modelos)
+        finally:
+            p.destroy()
+
     def test_erro_de_regulamento_aparece(self):
         self._preencher_como_nas_fotos()
         self.p.var_pmin.set("40")

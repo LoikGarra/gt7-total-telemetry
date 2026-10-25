@@ -204,10 +204,58 @@ def medir(lap) -> Dict[str, Any]:
 
     return {
         "comprimento_m": lap.distancia_m,
-        "curvas": len(an.detectar_curvas(lap)),
+        "curvas": contar_curvas([c["dist_apex"] for c in an.detectar_curvas(lap)],
+                                lap.distancia_m),
         "reta_maior": maior,
         "desnivel": (max(alturas) - min(alturas)) if alturas else 0.0,
     }
+
+
+def contar_curvas(apices: Sequence[float], volta_m: float,
+                  junta_m: float = 60.0) -> int:
+    """Curvas como o catálogo conta: ápices a menos de `junta_m` são uma só.
+
+    O detector de curvas acha ÁPICES, e uma curva de raio variável ou de
+    ápice duplo tem dois ou três. Em Road Atlanta (12 curvas no catálogo) ele
+    achava de 18 a 26 por volta; juntando os próximos, 13 a 15. Também junta
+    a curva que atravessa a linha de chegada e aparece nas duas pontas da
+    volta (ápice no metro 3 e no 4035 de uma volta de 4040 m).
+    """
+    grupos: List[List[float]] = []
+    for x in sorted(apices):
+        if grupos and x - grupos[-1][-1] < junta_m:
+            grupos[-1].append(x)
+        else:
+            grupos.append([x])
+    if (len(grupos) > 1 and volta_m > 0
+            and grupos[0][0] + volta_m - grupos[-1][-1] < junta_m):
+        grupos.pop(0)
+    return len(grupos)
+
+
+def medir_voltas(voltas: Sequence[Any]) -> Dict[str, Any]:
+    """`medir` em várias voltas, com a MEDIANA de cada grandeza.
+
+    Uma volta só engana: a contagem de curvas variou de 18 a 26 entre voltas
+    da mesma sessão, e a volta mais longa — que era a escolhida — costuma ser
+    justamente a do incidente. A média também engana: uma volta de saída que
+    não ficou marcada como parcial (3525 m entre voltas de 4040 m) derrubou o
+    comprimento em 1%. A mediana ignora as duas.
+    """
+    medidas = [medir(v) for v in voltas]
+    if not medidas:
+        return {}
+
+    def mediana(chave):
+        vals = sorted(m[chave] for m in medidas)
+        n = len(vals)
+        return vals[n // 2] if n % 2 else (vals[n // 2 - 1] + vals[n // 2]) / 2.0
+
+    return {"comprimento_m": mediana("comprimento_m"),
+            "curvas": int(round(mediana("curvas"))),
+            "reta_maior": mediana("reta_maior"),
+            "desnivel": mediana("desnivel"),
+            "n_voltas": len(medidas)}
 
 
 def identificar(comprimento_m: float, curvas: int,
@@ -254,9 +302,16 @@ def identificar(comprimento_m: float, curvas: int,
             pontos_conf += max(0.0, 1.0 - erro * 2.0) * 0.18
             partes.append("%d curvas x %d" % (p["curvas"], curvas))
 
-        # a reta mais longa separa circuitos de comprimento parecido
+        # A reta mais longa separa circuitos de comprimento parecido — mas a
+        # medida é um PISO: o catálogo conta as dobras feitas de pé embaixo,
+        # e a telemetria parte a reta em cada uma delas. Medido: 69% do
+        # catálogo em Autopolis, 52% em Road Atlanta. Só erra quem passa do
+        # catálogo ou fica abaixo da metade dele; comparar o valor cru dava
+        # nota zero à pista certa e Road Atlanta perdia para Willow Springs.
         if p["reta_maior"] and reta_maior > 50:
-            erro = abs(p["reta_maior"] - reta_maior) / p["reta_maior"]
+            lo, hi = 0.5 * p["reta_maior"], 1.1 * p["reta_maior"]
+            fora = max(0.0, lo - reta_maior, reta_maior - hi)
+            erro = fora / p["reta_maior"]
             pontos_conf += max(0.0, 1.0 - erro * 2.5) * 0.26
             partes.append("reta %d m x %d m" % (p["reta_maior"], round(reta_maior)))
 

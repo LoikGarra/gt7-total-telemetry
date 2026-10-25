@@ -1117,11 +1117,18 @@ class PainelEstrategia(ttk.Frame):
     nada que o treino consiga medir, e a aba diz isso.
     """
 
-    def __init__(self, master, listar_sessoes=None, carregar_sessao=None):
+    def __init__(self, master, listar_sessoes=None, carregar_sessao=None,
+                 ler_preferencias=None, gravar_preferencias=None):
         super().__init__(master)
         from . import session as ses
         self._listar = listar_sessoes or ses.listar_sessoes
         self._carregar = carregar_sessao or ses.carregar
+        # O que o piloto digitou fica guardado POR PISTA: cada pista tem a
+        # sua parada, as suas regras e os seus tempos extras. Funções de
+        # fora (o monitor grava no gt7_config.json); None = não guarda.
+        self._ler_pref = ler_preferencias
+        self._gravar_pref = gravar_preferencias
+        self._pista_pref: Optional[str] = None
         self._cache: Dict[str, Session] = {}
         self.sessao: Optional[Session] = None
         self._outras: List[str] = []          # caminhos de outras sessões incluídas
@@ -1203,7 +1210,83 @@ class PainelEstrategia(ttk.Frame):
             self._outras = []
         self.sessao = sessao
         self._ultimo = None
+        pista = self._pista()
+        if sessao is not None and pista != self._pista_pref:
+            self._pista_pref = pista
+            if self._ler_pref:
+                try:
+                    estado = self._ler_pref(pista)
+                    if estado:
+                        self._aplicar_estado(estado)
+                except Exception:
+                    # preferência estragada não pode impedir a aba de abrir
+                    _reg.exception("preferências da estratégia ilegíveis "
+                                   "para %r", pista)
         self._recalcular_modelos()
+
+    # ------------------------------------------------------------------
+    # o que o piloto digitou, por pista
+    # ------------------------------------------------------------------
+    def _pista(self) -> str:
+        s = self.sessao
+        return ((getattr(s, "pista", "") or getattr(s, "pista_auto", "") or "")
+                .strip()) if s is not None else ""
+
+    def estado(self) -> Dict[str, Any]:
+        """Tudo que está digitado na aba, como dicionário simples (JSON)."""
+        return {
+            "voltas": self.var_voltas.get(), "paradas_min": self.var_pmin.get(),
+            "paradas_max": self.var_pmax.get(), "parada": self.var_parada.get(),
+            "variacao_parada": self.var_var_parada.get(),
+            "tanque": self.var_tanque.get(), "consumo": self.var_mcons.get(),
+            "desgaste": self.var_mdesg.get(),
+            "pneus": {nome: {"obrigatorio": bool(v["obrig"].get()),
+                             "vida": v["vida"].get(), "curva": v["forma"].get(),
+                             "queda_volta": v["queda_volta"].get(),
+                             "queda_s": v["queda_s"].get()}
+                      for nome, v in self._pneus.items()},
+            "extras": [{"nome": e["nome"].get(), "valor": e["valor"].get(),
+                        "desvio": e["desvio"].get(),
+                        "modo": _MODO_DO_ROTULO.get(e["modo"].get(), "prova")}
+                       for e in self._extras],
+        }
+
+    def _aplicar_estado(self, d: Dict[str, Any]) -> None:
+        for chave, var in (("voltas", self.var_voltas),
+                           ("paradas_min", self.var_pmin),
+                           ("paradas_max", self.var_pmax),
+                           ("parada", self.var_parada),
+                           ("variacao_parada", self.var_var_parada),
+                           ("tanque", self.var_tanque),
+                           ("consumo", self.var_mcons),
+                           ("desgaste", self.var_mdesg)):
+            if chave in d:
+                var.set(str(d[chave]))
+        self._pneus = {}
+        for nome, p in (d.get("pneus") or {}).items():
+            curva = p.get("curva", _ROTULO_FORMA["auto"])
+            self._pneus[nome] = {
+                "obrig": tk.BooleanVar(value=bool(p.get("obrigatorio"))),
+                "vida": tk.StringVar(value=str(p.get("vida", ""))),
+                "forma": tk.StringVar(value=curva if curva in _FORMA_DO_ROTULO
+                                      else _ROTULO_FORMA["auto"]),
+                "queda_volta": tk.StringVar(value=str(p.get("queda_volta", ""))),
+                "queda_s": tk.StringVar(value=str(p.get("queda_s", "")))}
+        self._extras = []
+        for e in d.get("extras") or []:
+            modo = e.get("modo", "prova")
+            self._novo_extra(str(e.get("nome", "")), str(e.get("valor", "")),
+                             str(e.get("desvio", "")),
+                             modo if modo in _ROTULO_MODO else "prova")
+        self._desenhar_extras()
+
+    def _guardar(self) -> None:
+        if not self._gravar_pref or self.sessao is None:
+            return
+        try:
+            self._gravar_pref(self._pista(), self.estado())
+        except Exception:
+            _reg.exception("não gravei as preferências da estratégia")
 
     def _sessoes(self) -> List[Session]:
         lista = [self.sessao] if self.sessao is not None else []
@@ -1548,6 +1631,7 @@ class PainelEstrategia(ttk.Frame):
         except ValueError as exc:
             self.lbl.configure(text=str(exc), foreground="#e8474b")
             return
+        self._guardar()
         modelos = dict(self._modelos)
         self._calculando = True
         self.btn_calc.configure(state="disabled")
@@ -1566,6 +1650,7 @@ class PainelEstrategia(ttk.Frame):
     def calcular_agora(self) -> Dict[str, Any]:
         """Mesmo cálculo, sem thread — para teste e uso por script."""
         corrida = self.montar_corrida()
+        self._guardar()
         res = est.avaliar(corrida, self._modelos, finalistas=8, n_mc=3000)
         self._mostrar_resultado(res, corrida)
         return res

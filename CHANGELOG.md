@@ -10,6 +10,47 @@ mudança.
 
 ---
 
+## 25/10/2026 — Análise do treino real de Road Atlanta
+
+Primeira sessão real depois da troca de computador: Nissan GT-R Gr.4, Road
+Atlanta, macio, 15 voltas. Conexão perfeita — **210.071 pacotes, 0 perdidos,
+0 erros de decodificação** em ~58 min. Três defeitos e uma função nova:
+
+**Pista reconhecida errado: Willow Springs (55%) em vez de Road Atlanta.**
+Três causas somadas:
+
+| Causa | Medido | Correção |
+|---|---|---|
+| Curvas contadas por ápice | 18 a 26 por volta (catálogo: 12); curva de ápice duplo contava 2-3 vezes, e a da linha de chegada aparecia nas duas pontas | `tracks.contar_curvas`: ápices a menos de 60 m são uma curva → 13-15 |
+| Curvas e reta medidas na volta MAIS LONGA; comprimento pela MÉDIA | a mais longa era a volta 7, a do incidente (26 "curvas"); a volta de saída derrubou a média para 3999 m | `tracks.medir_voltas`: mediana de todas as voltas inteiras; traçado da volta de comprimento mais típico |
+| Reta comparada pelo valor cru | a telemetria parte a reta em cada dobra de pé embaixo: 69% do catálogo em Autopolis, 52% em Road Atlanta → nota zero para a pista certa | a medida vale como **piso**: só erra quem passa de 110% ou fica abaixo de 50% do catálogo |
+
+Agora: Road Atlanta 88% (a 2ª, 70%); as duas sessões de Autopolis certas
+(86% e 81%). Com os números ruins do log de hoje a pista certa também ganha.
+Testes em `tests/test_tracks.py`. O detector de curvas dos relatórios
+(`analysis.detectar_curvas`) não mudou — a junção é só para comparar com o
+catálogo.
+
+**Volta de saída do box contava como volta completa.** A volta 1 começa no
+fim do pit lane (121 km/h), cobre 3525 m de 4040 e o jogo dá "1:19.313" — mais
+rápida que qualquer volta de verdade (1:26). Só não virou a melhor volta
+porque o piloto a marcou à mão. `marcar_parciais` cortava em 72% da distância
+típica; medido em todas as sessões gravadas, toda volta entre 72% e 98,5% era
+saída de box (inclusive cinco em Autopolis a ~95%, começando a 60 km/h do
+limitador, de 1:55 a 2:15 numa pista de 1:47 — que entravam nas médias desde
+setembro), e nenhuma volta completa ficou abaixo de 98,5%. Corte agora em
+**97%**. Testes em `tests/test_session.py`.
+
+**Estratégia: valores digitados ficam guardados por pista** em
+`gt7_config.json` (chave `estrategia`), gravados ao calcular e recarregados ao
+abrir uma sessão da mesma pista. Preferência ilegível vai para o log e não
+impede a aba de abrir.
+
+Desempenho conferido: sessão de 20 MB carrega em 0,5 s, relatório HTML em
+0,8 s, estratégia em 1,3 s.
+
+---
+
 ## 25/10/2026 — Estratégia: do treino ao tempo total de prova
 
 Pedido do piloto: gravar voltas com cada pneu, informar a prova (voltas,

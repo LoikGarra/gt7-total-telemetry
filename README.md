@@ -224,8 +224,14 @@ python gt7_relatorio.py --excluir 1 7 --abrir  # tira voltas e abre no navegador
 
 ### Voltas que o programa tira sozinho
 
-Duas situações põem no relatório uma volta que não deveria estar lá, e as duas
+Três situações põem no relatório uma volta que não deveria estar lá, e todas
 enganam porque a distância parece normal:
+
+- **Volta de saída do box.** Começa no fim do pit lane, então é mais curta
+  (87% em Road Atlanta) e o jogo dá a ela um "tempo de volta" impossível
+  (1:19 numa pista de 1:26). Toda volta abaixo de 97% da distância típica
+  entra como **parcial** — volta completa de verdade nunca ficou abaixo de
+  98,5% nas sessões gravadas aqui.
 
 - **Gravação incompleta.** Você aperta gravar com o carro já rodando: o jogo
   informa o tempo cheio da volta, mas faltam os primeiros segundos de
@@ -560,7 +566,8 @@ melhor.
    do pelotão, tráfego na saída do box, largada. Cada um conta **uma vez na
    prova**, **por volta** ou **por parada**, com um ± que diz o quanto você
    confia no número. Pode ser negativo (vácuo).
-7. **Calcular estratégia.** Os campos aceitam vírgula decimal (33,4).
+7. **Calcular estratégia.** Os campos aceitam vírgula decimal (33,4). O que
+   você digitou fica guardado **por pista** e volta na próxima vez.
 
 Exemplo — 27 voltas, macio dura 14 e cai 0,3 s/volta a partir da 10ª,
 parada de 33,4 s, médio com ritmo constante e sem parar:
