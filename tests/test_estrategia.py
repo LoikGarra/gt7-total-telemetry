@@ -1,0 +1,462 @@
+"""Testes do módulo de estratégia.
+
+Rodar da pasta do projeto:
+
+    python -m unittest discover -s tests -v
+
+As sessões são montadas em memória (`_sessao`), sem tocar em `sessoes/`.
+"""
+
+import os
+import random
+import sys
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from gt7 import estrategia as est  # noqa: E402
+from gt7.session import CHANNEL_IDX, CHANNEL_NAMES, Lap, Session  # noqa: E402
+
+MACIO, MEDIO, DURO = "Racing Soft", "Racing Medium", "Racing Hard"
+
+# Os dados das fotos de 25/10/2026, que o piloto usou para pedir esta função.
+FOTO_MACIO = [86.833, 86.923, 86.422, 86.244, 86.730]
+FOTO_MEDIO = [88.506, 88.571, 88.460, 88.559, 88.460, 88.266, 88.487,
+              88.719, 88.728]
+
+
+def _amostras(tempo_s, comb_ini, comb_fim, temp=80.0, n=80):
+    """Uma volta sintética: velocidade e temperatura constantes, tanque
+    descendo em linha reta. O suficiente para stints, consumo e boxes."""
+    vazio = [0] * len(CHANNEL_NAMES)
+    vazio[CHANNEL_IDX["surface"]] = "TTTT"
+    saida = []
+    for i in range(n):
+        f = i / (n - 1)
+        a = list(vazio)
+        a[CHANNEL_IDX["t_ms"]] = int(tempo_s * 1000 * f)
+        a[CHANNEL_IDX["dist_m"]] = 4000.0 * f
+        a[CHANNEL_IDX["speed_kmh"]] = 160.0
+        a[CHANNEL_IDX["fuel"]] = comb_ini + (comb_fim - comb_ini) * f
+        for r in ("fl", "fr", "rl", "rr"):
+            a[CHANNEL_IDX["tyre_temp_" + r]] = temp
+        saida.append(tuple(a))
+    return saida
+
+
+def _sessao(pneu, tempos, tanque=100.0, consumo=3.0, pista="Teste"):
+    """Uma sessão com um stint só, voltas numeradas a partir de 1."""
+    s = Session(pista=pista)
+    bordo = tanque
+    for i, t in enumerate(tempos):
+        v = Lap(i + 1)
+        v.tempo_ms = int(round(t * 1000))
+        v.pneu = pneu
+        v.amostras = _amostras(t, bordo, bordo - consumo)
+        bordo -= consumo
+        s.voltas.append(v)
+    return s
+
+
+def _corrida_das_fotos(**extra):
+    kw = dict(paradas_min=0, paradas_max=2, perda_pit_s=33.4,
+              variacao_pit_s=0.0, vida_pneu={MACIO: 14},
+              queda_pneu={MACIO: (10, 0.3)})
+    kw.update(extra)
+    return est.Corrida(27, **kw)
+
+
+def _modelos_das_fotos():
+    return est.modelos_das_sessoes(
+        [_sessao(MACIO, FOTO_MACIO, consumo=3.2),
+         _sessao(MEDIO, FOTO_MEDIO, consumo=2.4)],
+        formas={MEDIO: "constante"})
+
+
+def _modelos_constantes(**ritmos):
+    """Compostos com ritmo constante e pouco ruído, um por argumento.
+
+    Consumo de 2 L/volta: um tanque de 100 L aguenta 50 voltas, então nos
+    testes quem limita o stint é a regra que o teste põe, não o combustível.
+    """
+    r = random.Random(1)
+    sessoes = [_sessao(nome, [base + r.gauss(0, 0.05) for _ in range(8)],
+                       consumo=2.0)
+               for nome, base in ritmos.items()]
+    return est.modelos_das_sessoes(sessoes, forma="constante")
+
+
+def _achar(res, stints):
+    return next((e for e in res["finalistas"] if e["stints"] == stints), None)
+
+
+class CenarioDasFotos(unittest.TestCase):
+    """A conta feita à mão em 25/10/2026 tem de sair igual do programa:
+    macio 13 + parada 33,4 s + macio 14 em 39:39.9, médio 27 em 39:50.3."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.modelos = _modelos_das_fotos()
+        cls.res = est.avaliar(_corrida_das_fotos(), cls.modelos,
+                              finalistas=8, n_mc=6000, semente=7)
+
+    def test_modelos_saem_das_voltas(self):
+        m, d = self.modelos[MACIO], self.modelos[MEDIO]
+        self.assertAlmostEqual(m["media_s"], 86.6304, places=3)
+        self.assertAlmostEqual(m["sigma"], 0.2869, places=3)
+        self.assertEqual(m["forma"], "constante")
+        self.assertAlmostEqual(d["media_s"], 88.5284, places=3)
+        self.assertAlmostEqual(d["sigma"], 0.1411, places=3)
+        self.assertEqual(d["forma"], "constante")
+        self.assertFalse(m["combustivel_separavel"])
+
+    def test_melhor_estrategia_e_dois_stints_de_macio(self):
+        melhor = self.res["melhor"]
+        self.assertEqual(melhor["paradas"], 1)
+        self.assertEqual(sorted(n for _c, n in melhor["stints"]), [13, 14])
+        self.assertTrue(all(c == MACIO for c, _n in melhor["stints"]))
+
+    def test_tempo_determinista_bate_com_a_conta_a_mao(self):
+        a = est.tempo_determinista({"stints": [(MACIO, 13), (MACIO, 14)]},
+                                   _corrida_das_fotos(), self.modelos)
+        # 27 x 86,6304 + queda (3,0 + 4,5) + 33,4
+        self.assertAlmostEqual(a["tempo_s"], 2379.921, places=2)
+        self.assertAlmostEqual(a["tempo_pit_total_s"], 33.4, places=6)
+        b = est.tempo_determinista({"stints": [(MEDIO, 27)]},
+                                   _corrida_das_fotos(), self.modelos)
+        self.assertAlmostEqual(b["tempo_s"], 2390.268, places=2)
+
+    def test_monte_carlo_bate_com_a_conta_a_mao(self):
+        a = self.res["melhor"]["mc"]
+        b = _achar(self.res, [(MEDIO, 27)])
+        self.assertIsNotNone(b, "o médio sem parada tem de estar entre as finalistas")
+        self.assertAlmostEqual(a["media_s"], 2379.9, delta=0.5)
+        self.assertAlmostEqual(b["mc"]["media_s"], 2390.3, delta=0.3)
+        # desvio: oscilação volta a volta + incerteza da média de cada pneu
+        self.assertTrue(3.2 < a["desvio_s"] < 4.4, a["desvio_s"])
+        self.assertTrue(1.2 < b["mc"]["desvio_s"] < 1.8, b["mc"]["desvio_s"])
+        self.assertAlmostEqual(b["delta_s"], 10.3, delta=0.6)
+        self.assertLess(b["prob_melhor"], 3.0)
+        self.assertLess(a["p05_s"], a["media_s"])
+        self.assertGreater(a["p95_s"], a["media_s"])
+
+    def test_espelho_empata(self):
+        # 13+14 e 14+13 são a mesma corrida: vencem uma da outra ~50%.
+        # (Regressão: comparar vetores ORDENADOS dava 0% ou 100%.)
+        espelho = [e for e in self.res["finalistas"]
+                   if e["paradas"] == 1 and all(c == MACIO for c, _ in e["stints"])
+                   and e is not self.res["melhor"]]
+        self.assertTrue(espelho)
+        self.assertTrue(35.0 < espelho[0]["prob_melhor"] < 65.0,
+                        espelho[0]["prob_melhor"])
+
+    def test_parada_cara_inverte_a_escolha(self):
+        # o ponto de virada calculado à mão: ~43,7 s
+        res = est.avaliar(_corrida_das_fotos(perda_pit_s=46.0), self.modelos,
+                          n_mc=2000)
+        self.assertEqual(res["melhor"]["stints"], [(MEDIO, 27)])
+        res = est.avaliar(_corrida_das_fotos(perda_pit_s=41.0), self.modelos,
+                          n_mc=2000)
+        self.assertEqual(res["melhor"]["paradas"], 1)
+
+
+class TempoDeParadaETemposExtras(unittest.TestCase):
+
+    def setUp(self):
+        self.m = _modelos_constantes(**{MACIO: 90.0})
+        self.base = est.tempo_determinista(
+            {"stints": [(MACIO, 20)]}, est.Corrida(20), self.m)["tempo_s"]
+
+    def _tempo(self, stints, **kw):
+        return est.tempo_determinista({"stints": stints},
+                                      est.Corrida(20, **kw), self.m)
+
+    def test_parada_entra_com_o_valor_informado(self):
+        t = self._tempo([(MACIO, 10), (MACIO, 10)], perda_pit_s=33.4)
+        self.assertAlmostEqual(t["tempo_s"] - self.base, 33.4, places=6)
+        self.assertEqual(t["paradas_s"], [33.4])
+
+    def test_detalhamento_opcional_da_parada(self):
+        t = self._tempo([(MACIO, 10), (MACIO, 10)], perda_pit_s=20.0,
+                        troca_pneu_s=9.0)
+        self.assertAlmostEqual(t["tempo_s"] - self.base, 29.0, places=6)
+
+    def test_extra_uma_vez_na_prova(self):
+        t = self._tempo([(MACIO, 20)],
+                        extras=[est.tempo_extra("largada", 2.5, "prova")])
+        self.assertAlmostEqual(t["tempo_s"] - self.base, 2.5, places=6)
+        self.assertAlmostEqual(t["extras_s"], 2.5, places=6)
+
+    def test_extra_por_volta(self):
+        t = self._tempo([(MACIO, 20)],
+                        extras=[est.tempo_extra("pelotão", 0.4, "volta")])
+        self.assertAlmostEqual(t["tempo_s"] - self.base, 0.4 * 20, places=6)
+
+    def test_extra_por_parada(self):
+        extra = [est.tempo_extra("tráfego na saída do box", 3.0, "parada")]
+        sem = self._tempo([(MACIO, 20)], extras=extra)
+        self.assertAlmostEqual(sem["extras_s"], 0.0, places=6)
+        duas = self._tempo([(MACIO, 7), (MACIO, 7), (MACIO, 6)],
+                           perda_pit_s=30.0, extras=extra)
+        self.assertAlmostEqual(duas["tempo_s"] - self.base, 2 * 30.0 + 2 * 3.0,
+                               places=6)
+
+    def test_extras_somam(self):
+        t = self._tempo([(MACIO, 10), (MACIO, 10)], perda_pit_s=30.0,
+                        extras=[est.tempo_extra("a", 1.0, "prova"),
+                                est.tempo_extra("b", 0.1, "volta"),
+                                est.tempo_extra("c", 2.0, "parada")])
+        self.assertAlmostEqual(t["extras_s"], 1.0 + 2.0 + 2.0, places=6)
+
+    def test_extra_negativo_e_permitido(self):
+        # vácuo, safety car que favorece: o piloto decide o sinal
+        t = self._tempo([(MACIO, 20)],
+                        extras=[est.tempo_extra("vácuo", -0.1, "volta")])
+        self.assertAlmostEqual(t["tempo_s"] - self.base, -2.0, places=6)
+
+    def test_modo_invalido(self):
+        with self.assertRaises(ValueError):
+            est.tempo_extra("x", 1.0, "por_semana")
+
+    def test_desvio_do_extra_alarga_a_faixa(self):
+        estr = {"stints": [(MACIO, 20)]}
+        firme = est.monte_carlo(estr, est.Corrida(20, extras=[
+            est.tempo_extra("pelotão", 5.0, "prova", 0.0)]), self.m, n=3000,
+            rnd=random.Random(3))
+        incerto = est.monte_carlo(estr, est.Corrida(20, extras=[
+            est.tempo_extra("pelotão", 5.0, "prova", 4.0)]), self.m, n=3000,
+            rnd=random.Random(3))
+        self.assertAlmostEqual(incerto["media_s"], firme["media_s"], delta=0.4)
+        self.assertGreater(incerto["desvio_s"], firme["desvio_s"] + 2.0)
+
+    def test_extras_mudam_a_escolha(self):
+        # sem extras a parada compensa; com tráfego caro na saída do box, não
+        m = _modelos_constantes(**{MACIO: 86.0, MEDIO: 88.0})
+        kw = dict(paradas_max=1, perda_pit_s=25.0, vida_pneu={MACIO: 14})
+        livre = est.avaliar(est.Corrida(27, **kw), m, n_mc=1000)
+        self.assertEqual(livre["melhor"]["paradas"], 1)
+        caro = est.avaliar(est.Corrida(27, extras=[
+            est.tempo_extra("tráfego", 40.0, "parada")], **kw), m, n_mc=1000)
+        self.assertEqual(caro["melhor"]["stints"], [(MEDIO, 27)])
+
+
+class QuedaEVidaDoPneu(unittest.TestCase):
+
+    def test_queda_acumulada(self):
+        c = est.Corrida(27, queda_pneu={MACIO: (10, 0.3)})
+        # idade 0 = 1ª volta do jogo de pneus
+        self.assertEqual(c.queda(MACIO, 8), 0.0)          # volta 9
+        self.assertAlmostEqual(c.queda(MACIO, 9), 0.3)    # volta 10
+        self.assertAlmostEqual(c.queda(MACIO, 12), 1.2)   # volta 13
+        self.assertEqual(c.queda(MEDIO, 20), 0.0)
+
+    def test_vida_do_pneu_limita_o_stint(self):
+        m = _modelos_constantes(**{MACIO: 86.0})
+        corrida = est.Corrida(27, paradas_max=3, perda_pit_s=30.0,
+                              vida_pneu={MACIO: 10})
+        for e in est.enumerar(corrida, m):
+            self.assertTrue(all(n <= 10 for _c, n in e["stints"]), e)
+        res = est.avaliar(corrida, m, n_mc=500)
+        self.assertEqual(res["melhor"]["paradas"], 2)
+
+    def test_tanque_limita_o_stint(self):
+        m = _modelos_constantes(**{MACIO: 86.0})
+        self.assertAlmostEqual(m[MACIO]["consumo_l_volta"], 2.0, places=3)
+        m[MACIO]["consumo_l_volta"] = 5.0
+        corrida = est.Corrida(27, paradas_max=2, tanque_l=100.0)
+        for e in est.enumerar(corrida, m):
+            self.assertTrue(all(n <= 20 for _c, n in e["stints"]), e)
+
+
+class Regulamento(unittest.TestCase):
+
+    def setUp(self):
+        # o macio é tão melhor que, livre, a prova é só de macio
+        self.m = _modelos_constantes(**{MACIO: 86.0, MEDIO: 88.0, DURO: 89.0})
+
+    def _avaliar(self, **kw):
+        base = dict(paradas_min=0, paradas_max=2, perda_pit_s=30.0)
+        base.update(kw)
+        return est.avaliar(est.Corrida(27, **base), self.m, n_mc=400)
+
+    def test_livre_usa_so_o_mais_rapido(self):
+        res = self._avaliar()
+        self.assertEqual(res["melhor"]["stints"], [(MACIO, 27)])
+
+    def test_um_pneu_obrigatorio(self):
+        res = self._avaliar(compostos_obrigatorios=[DURO])
+        for e in res["finalistas"]:
+            self.assertIn(DURO, [c for c, _n in e["stints"]])
+
+    def test_dois_pneus_obrigatorios(self):
+        res = self._avaliar(compostos_obrigatorios=[MEDIO, DURO])
+        for e in res["finalistas"]:
+            usados = {c for c, _n in e["stints"]}
+            self.assertTrue({MEDIO, DURO} <= usados, e["stints"])
+
+    def test_paradas_obrigatorias(self):
+        res = self._avaliar(paradas_min=2)
+        for e in res["finalistas"]:
+            self.assertGreaterEqual(e["paradas"], 2)
+
+    def test_regras_combinadas(self):
+        res = self._avaliar(paradas_min=1, compostos_obrigatorios=[MEDIO])
+        for e in res["finalistas"]:
+            self.assertGreaterEqual(e["paradas"], 1)
+            self.assertIn(MEDIO, [c for c, _n in e["stints"]])
+        # com uma parada só e o médio obrigatório, o melhor é encurtar o médio
+        melhor = res["melhor"]["stints"]
+        self.assertEqual(min(n for c, n in melhor if c == MEDIO), 1)
+
+    def test_obrigatorio_sem_treino_explica(self):
+        m = _modelos_constantes(**{MACIO: 86.0})
+        res = est.avaliar(est.Corrida(27, compostos_obrigatorios=[MEDIO]), m)
+        self.assertIn("erro", res)
+        self.assertIn(MEDIO, res["erro"])
+
+    def test_paradas_que_nao_cabem(self):
+        res = self._avaliar(paradas_min=30, paradas_max=30)
+        self.assertIn("erro", res)
+
+    def test_maximo_menor_que_minimo_vale_o_minimo(self):
+        c = est.Corrida(27, paradas_min=2, paradas_max=1)
+        self.assertEqual(c.paradas_max, 2)
+
+
+class SessoesETreino(unittest.TestCase):
+
+    def test_compostos_de_sessoes_diferentes(self):
+        m = est.modelos_das_sessoes([_sessao(MACIO, FOTO_MACIO),
+                                     _sessao(MEDIO, FOTO_MEDIO)])
+        self.assertEqual(set(m), {MACIO, MEDIO})
+        self.assertEqual(m[MACIO]["n_sessoes"], 1)
+
+    def test_mesmo_composto_em_duas_sessoes(self):
+        a = _sessao(MEDIO, FOTO_MEDIO, tanque=100.0)
+        b = _sessao(MEDIO, FOTO_MEDIO[:6], tanque=40.0)
+        m = est.modelos_das_sessoes([a, b])[MEDIO]
+        self.assertEqual(m["n_stints"], 2)
+        self.assertEqual(m["n_sessoes"], 2)
+        self.assertEqual(m["n_voltas"], 15)
+        # cada stint recomeça com pneu novo
+        self.assertEqual(m["idades"].count(0.0), 2)
+
+    def test_uma_sessao_continua_funcionando(self):
+        m = est.modelos_da_sessao(_sessao(MACIO, FOTO_MACIO))
+        self.assertIn(MACIO, m)
+
+    def test_consumo_medido(self):
+        m = est.modelos_das_sessoes([_sessao(MEDIO, FOTO_MEDIO, consumo=2.4)])
+        self.assertAlmostEqual(m[MEDIO]["consumo_l_volta"], 2.4, places=3)
+
+    def test_volta_excluida_nao_entra_mas_conta_idade(self):
+        tempos = [86.5, 86.6, 95.5, 86.7, 86.8, 86.9]
+        s = _sessao(MACIO, tempos)
+        s.voltas[2].incluida = False          # a volta do erro
+        s.voltas[2].flags = ["batida"]
+        m = est.modelos_da_sessao(s)[MACIO]
+        self.assertNotIn(95.5, m["voltas_s"])
+        self.assertEqual(m["idades"], [0.0, 1.0, 3.0, 4.0, 5.0])
+
+    def test_pico_isolado_fica_fora_e_e_explicado(self):
+        # as voltas reais do macio em Road Atlanta, 25/10/2026, com a volta 7
+        # (o erro de propósito) no meio
+        tempos = [86.611, 86.631, 86.587, 86.398, 86.866, 95.466, 86.752,
+                  86.425, 88.215, 89.483, 87.269]
+        m = est.modelos_da_sessao(_sessao(MACIO, tempos))[MACIO]
+        self.assertNotIn(95.466, m["voltas_s"])
+        self.assertEqual(len(m["voltas_s"]), 10)
+        self.assertEqual([a[0] for a in m["atipicas"]], [6])
+        self.assertLess(m["sigma"], 1.2)       # era 2,7 com a volta junto
+        # a idade das voltas seguintes continua contando a volta descartada
+        self.assertIn(6.0, m["idades"])
+        self.assertNotIn(5.0, m["idades"])
+        frases = est.descrever_atipicas({MACIO: m})
+        self.assertEqual(len(frases), 1)
+        self.assertIn("volta 6", frases[0])
+        self.assertIn("1:35.466", frases[0])
+
+    def test_desgaste_progressivo_nao_e_pico(self):
+        tempos = [86.6, 86.6, 86.7, 86.9, 87.4, 88.2, 89.3, 90.8]
+        self.assertEqual(est._voltas_atipicas(tempos), {})
+
+    def test_pneu_despencando_no_fim_nao_e_pico(self):
+        tempos = [86.6, 86.6, 86.7, 86.7, 86.8, 92.5]
+        self.assertEqual(est._voltas_atipicas(tempos), {})
+
+    def test_oscilacao_normal_nao_e_pico(self):
+        self.assertEqual(est._voltas_atipicas(FOTO_MACIO), {})
+        self.assertEqual(est._voltas_atipicas(FOTO_MEDIO), {})
+
+    def test_sem_rotulo_nao_vira_modelo(self):
+        self.assertEqual(est.modelos_das_sessoes([_sessao("", FOTO_MACIO)]), {})
+
+    def test_forma_forcada_que_nao_cabe_cai_para_constante(self):
+        m = est.modelos_das_sessoes([_sessao(MACIO, FOTO_MACIO[:3])],
+                                    formas={MACIO: "joelho"})
+        self.assertEqual(m[MACIO]["forma"], "constante")
+
+    def test_diagnostico_separa_pendencia_de_sugestao(self):
+        dg = est.diagnostico_treino([_sessao(MACIO, FOTO_MACIO)])
+        c = dg["compostos"][0]
+        self.assertTrue(c["pronto"])           # 5 voltas bastam para calcular
+        self.assertTrue(c["sugestoes"])        # mas um 2º stint ajudaria
+        dg = est.diagnostico_treino(_sessao(MACIO, FOTO_MACIO[:3]))
+        self.assertFalse(dg["compostos"][0]["pronto"])
+
+
+class RegressoesDoAjuste(unittest.TestCase):
+    """Os erros que o CHANGELOG de 12/09/2026 registra não podem voltar."""
+
+    def test_um_stint_nao_separa_pneu_de_combustivel(self):
+        idades = [float(k) for k in range(10)]
+        comb = [100.0 - 3.0 * k for k in range(10)]
+        tempos = [90.0 + 0.1 * k + random.Random(k).gauss(0, 0.05)
+                  for k in range(10)]
+        m = est.ajustar(idades, comb, tempos)
+        self.assertFalse(m["combustivel_separavel"])
+        self.assertLess(m["correlacao_idade_combustivel"], -0.99)
+
+    def test_cargas_diferentes_separam(self):
+        r = random.Random(5)
+        idades, comb, tempos = [], [], []
+        for tanque in (100.0, 35.0):
+            for k in range(10):
+                c = tanque - 3.0 * k
+                idades.append(float(k))
+                comb.append(c)
+                tempos.append(90.0 + 0.12 * k + 0.03 * c + r.gauss(0, 0.03))
+        m = est.ajustar(idades, comb, tempos, forma="linear")
+        self.assertTrue(m["combustivel_separavel"])
+        self.assertAlmostEqual(m["coef"]["idade"], 0.12, delta=0.02)
+        self.assertAlmostEqual(m["coef"]["combustivel"], 0.03, delta=0.005)
+
+    def test_extrapolacao_nao_despenca(self):
+        # parábola para baixo nas 5 primeiras voltas: estendida até a 25,
+        # já previu volta de 18 s
+        idades = [0.0, 1.0, 2.0, 3.0, 4.0]
+        tempos = [90.0, 89.6, 89.4, 89.35, 89.4]
+        m = est.ajustar(idades, [0.0] * 5, tempos, usar_combustivel=False,
+                        forma="quadratica")
+        m["melhor_s"] = min(tempos)
+        borda = est.prever(m, 4.0)
+        for k in (10, 20, 25):
+            self.assertGreaterEqual(est.prever(m, float(k)), borda - 1e-9)
+
+    def test_enumeracao_nao_fica_so_no_primeiro_composto(self):
+        # "tudo Soft" saía de um teto global que cortava a lista no meio
+        m = _modelos_constantes(**{MACIO: 90.0, MEDIO: 86.0})
+        res = est.avaliar(est.Corrida(40, paradas_max=3, perda_pit_s=20.0),
+                          m, n_mc=300)
+        self.assertEqual(res["melhor"]["stints"], [(MEDIO, 40)])
+
+    def test_semente_reproduz(self):
+        m, c = _modelos_das_fotos(), _corrida_das_fotos()
+        a = est.avaliar(c, m, n_mc=500, semente=11)
+        b = est.avaliar(c, m, n_mc=500, semente=11)
+        self.assertEqual(a["melhor"]["mc"]["media_s"],
+                         b["melhor"]["mc"]["media_s"])
+
+
+if __name__ == "__main__":
+    unittest.main()

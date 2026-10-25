@@ -15,7 +15,17 @@ real é o `pycryptodome` (opcional, acelera o Salsa20).
 
 ## Rodar e testar
 
-Não há suíte de testes. Testa-se com o simulador no lugar do console:
+Testes automatizados (estratégia e sua aba; `unittest`, sem dependência):
+
+```
+python -m unittest discover -s tests -v
+```
+
+`tests/test_estrategia.py` tem o cenário das fotos de 25/10 com resposta
+conhecida (39:39.9 contra 39:50.3) — se mexer no motor, ele tem de continuar
+passando. Sessões de teste são montadas em memória (`_sessao`).
+
+O resto testa-se com o simulador no lugar do console:
 
 ```
 python gt7_simulator.py --pista "Suzuka"          # terminal 1
@@ -58,6 +68,10 @@ Para investigar: `GT7_LOG=DEBUG`; o log fica em `logs/`.
 
 - Módulo de IA (`gt7/ai.py`, aba Comparar) está **parado** — não mexer nem
   migrar modelos sem pedido.
-- Pendências: validar a estratégia com treino real (vários stints, cargas de
-  combustível diferentes); volta fantasma ao vivo; exportar para MoTeC i2;
-  acumular sessões da mesma pista para os limites do asfalto.
+- Estratégia: o piloto informa a prova (parada, regras, vida/queda/curva por
+  pneu, tempos extras) e o treino entra de várias sessões. Ele raciocina com
+  um stint por pneu, pneu e combustível juntos — separar os dois é sugestão,
+  não requisito.
+- Pendências: validar a estratégia com treino real; volta fantasma ao vivo;
+  exportar para MoTeC i2; acumular sessões da mesma pista para os limites do
+  asfalto.

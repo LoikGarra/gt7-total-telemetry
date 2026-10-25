@@ -10,6 +10,61 @@ mudança.
 
 ---
 
+## 25/10/2026 — Estratégia: do treino ao tempo total de prova
+
+Pedido do piloto: gravar voltas com cada pneu, informar a prova (voltas,
+tempo de parada, pneus e paradas obrigatórios, tempos que o treino não mede)
+e receber o tempo total de cada estratégia pelo Monte Carlo com o desvio
+padrão das voltas. O motor já fazia o núcleo; faltava quase tudo na entrada
+de dados.
+
+| Faltava | Agora |
+|---|---|
+| Parada = perda 22 s + troca 8 s + litros ÷ 2,5, e o Monte Carlo somava `abs(gauss)` — sempre para cima | **tempo de cada parada** informado direto (`perda_pit_s`), com ± simétrico (`variacao_pit_s`); troca e abastecimento viraram detalhamento opcional (0 = já incluso) |
+| tempos que dependem dos outros carros: fora **de propósito** (decisão de 12/09) | **`tempo_extra`**: uma vez na prova, por volta ou por parada, com ± sorteado uma vez por prova. A decisão de 12/09 foi revista a pedido do piloto: o treino continua medindo só o carro; o resto é estimativa dele, declarada |
+| só a sessão aberta | **`modelos_das_sessoes`**: stints de várias sessões; macio num dia, médio no outro |
+| um composto obrigatório na tela | quantos forem |
+| `vida_pneu` sem campo na tela | campo por pneu |
+| — | **queda informada** (`queda_pneu`): "a partir da volta 10, +0,3 s acumulando", por cima do treino |
+| — | **curva forçada** por pneu (`formas`), ex.: médio constante porque o tanque esvaziando compensa o desgaste |
+| oscilação volta a volta desligada no Monte Carlo | **ligada por padrão** (`incluir_pilotagem=True`): a pergunta é quanto a prova leva, e ela oscila |
+| faixa em segundos crus, p10–p90 | tempo de prova formatado e faixa de 90% (p5–p95) |
+| campos `DoubleVar` | aceitam vírgula decimal ("33,4"); erro diz qual campo |
+| diagnóstico: "não pronto" com um stint só | **pendência** (bloqueia: menos de 5 voltas) separada de **sugestão** (2º tanque, stint mais longo) |
+
+**Três defeitos achados no caminho:**
+
+1. **Volta excluída do relatório entrava no ajuste.** `modelos_da_sessao`
+   filtrava parcial e incompleta, mas não `incluida`. Uma volta marcada como
+   batida puxava a curva do pneu. Agora fica fora — e a idade das seguintes
+   continua contando ela, porque o pneu gastou na volta descartada.
+2. **Pico isolado contaminava o ajuste.** Na sessão real de hoje (Road
+   Atlanta, macio) a volta 7 em 1:35.466, entre voltas de 1:26, não estava
+   marcada: o desvio do stint saía **2,68 s** em vez de décimos e a curva
+   ficava "constante", escondendo a queda real das voltas 10 a 12.
+   `_voltas_atipicas` tira a volta mais de 2% acima das **duas** vizinhas e
+   diz qual foi. Desgaste não cai na regra (o pneu cai aos poucos e a volta
+   lenta tem vizinha lenta), e a última volta do stint nunca sai — é onde o
+   pneu despenca. Com a correção: 10 voltas, curva linear, +0,18 s/volta,
+   desvio 0,82 s.
+3. **`GREEN` não existia** em `ui_report.py`. Só era avaliado quando todos os
+   compostos estavam "prontos" (dois tanques cada), coisa que nunca tinha
+   acontecido — bug latente que estouraria `NameError` no dia em que o treino
+   ficasse completo. Trocado pela cor da paleta.
+
+**Testes automatizados (novo): `tests/`, 53 testes, `unittest` da biblioteca
+padrão.** O cenário das fotos de 25/10 é um teste com resposta conhecida —
+27 voltas, macio 13 + parada 33,4 s + macio 14 em **39:39.9**, médio sem
+parar em **39:50.3**, ponto de virada em ~43,7 s de parada — calculado à mão
+antes de o programa saber fazer. Também: cada modo de tempo extra, cada regra
+(um e dois pneus obrigatórios, paradas obrigatórias, combinadas, regra
+impossível), vida e tanque limitando o stint, sessões combinadas, e
+regressões dos erros de 12/09 (truncamento "tudo Soft", `prob_melhor` de
+vetores ordenados, extrapolação da parábola, recusa de separar com um
+tanque). A aba é testada com uma janela Tk real.
+
+---
+
 ## 25/10/2026 — Configuração perdia o IP e a pista
 
 `save_config` gravava o dicionário recebido por cima do arquivo. Conectar

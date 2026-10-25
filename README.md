@@ -449,6 +449,7 @@ dados/
 helper/
   atualizar_carros.py   rebaixa as bases após um update do jogo
 sessoes/              sessões gravadas (.db) e relatórios (.html)
+tests/                testes automatizados: python -m unittest discover -s tests
 logs/                 registro de execução (criado sozinho, rotativo)
 CHANGELOG.md          registro de desenvolvimento: decisões, bugs e medições
 devlog.md             o mesmo registro em forma de diário, mais solto
@@ -523,16 +524,88 @@ separar Racing Hard de Racing Soft num carro de corrida.
 
 ## Estratégia de corrida
 
-Aba **Estratégia**. Para provas com número de voltas definido, paradas
-obrigatórias, composto obrigatório e multiplicadores de consumo e desgaste,
-ela projeta o tempo total de cada estratégia possível a partir dos seus
-treinos.
+Aba **Estratégia**. Você grava voltas de treino com cada pneu, informa como é
+a prova, e ela estima o **tempo total de prova** de cada estratégia possível
+pelo método de Monte Carlo, com o desvio padrão das suas voltas, e indica a
+melhor.
 
-**Trânsito e ultrapassagem ficam de fora** por escolha: dependem dos outros
-carros, não do seu treino. O que sai é o tempo de uma corrida sozinho na
-pista — serve para ordenar estratégias, não para prever posição final.
+### Passo a passo
 
-### Como funciona
+1. **Grave o treino.** Um stint com cada pneu que pode ser usado na prova —
+   na mesma sessão ou em sessões diferentes da mesma pista e do mesmo carro.
+2. **Rotule os pneus** em Sessão → "Pneus / stints...".
+3. Na aba Estratégia, **"Sessões de treino..."** inclui as outras sessões
+   (por exemplo, o treino com o médio feito em outro dia). A sessão aberta
+   sempre entra.
+4. **Informe a prova:**
+
+| Campo | O que é |
+|---|---|
+| Voltas | número de voltas da prova |
+| Paradas obrigatórias / no máximo | regulamento de paradas |
+| Tempo de cada parada | **tudo** que a parada custa contra uma volta sem parar: entrar, trocar, abastecer, sair |
+| ± variação da parada | o quanto uma parada varia da outra |
+| Tanque, Consumo ×, Desgaste × | o carro e os multiplicadores do evento |
+
+5. **Por pneu** (a tabela aparece com os pneus rotulados):
+
+| Campo | O que é |
+|---|---|
+| Obrigatório | o regulamento exige usar este pneu (marque quantos forem) |
+| Vida máx. | quantas voltas ele aguenta; vazio = só o tanque limita |
+| Curva | "pelos dados" deixa o programa escolher; "constante" é para quando você sabe que o ritmo se mantém (o tanque esvaziando compensa o desgaste, por exemplo) |
+| Cai a partir da volta / + s por volta | a queda que você conhece e o treino não mostrou. Acumula: 0,3 a partir da volta 10 é +0,3 s na 10, +0,6 s na 11... |
+
+6. **Tempos extras** — o que o treino sozinho na pista não mede: perda no meio
+   do pelotão, tráfego na saída do box, largada. Cada um conta **uma vez na
+   prova**, **por volta** ou **por parada**, com um ± que diz o quanto você
+   confia no número. Pode ser negativo (vácuo).
+7. **Calcular estratégia.** Os campos aceitam vírgula decimal (33,4).
+
+Exemplo — 27 voltas, macio dura 14 e cai 0,3 s/volta a partir da 10ª,
+parada de 33,4 s, médio com ritmo constante e sem parar:
+
+| Estratégia | Tempo total | 90% das provas |
+|---|---|---|
+| 13 macio → 14 macio | 39:39.9 | 39:33.7 – 39:46.1 |
+| 27 médio | 39:50.3 | 39:47.9 – 39:52.7 |
+
+(Esse caso é um teste automático: `tests/test_estrategia.py`.)
+
+### O que o resultado mostra
+
+- **A melhor estratégia** e o tempo total estimado, com a faixa onde caem 90%
+  das provas simuladas.
+- **As finalistas**, com tempo total, faixa, desvio, diferença para a melhor
+  e **"Vence a 1ª"**: em quantas provas sorteadas aquela terminou à frente da
+  melhor. Perto de 50% é empate técnico — a diferença de décimos não quer
+  dizer nada.
+- **De onde vem o tempo**: voltas, paradas e tempos extras de cada uma.
+
+### O Monte Carlo
+
+Cada estratégia é corrida 3000 vezes. Em cada prova sorteada:
+
+- **cada volta** recebe a sua oscilação, pelo desvio padrão medido no treino;
+- **a curva de cada pneu** é sorteada da incerteza do ajuste — **uma vez por
+  prova**, em bloco: o erro do ajuste vale para a corrida inteira, e
+  sorteá-lo volta a volta faria ele se cancelar na soma;
+- **os tempos extras** são sorteados com o ± que você deu, também uma vez por
+  prova;
+- **cada parada** varia com o ± informado.
+
+### Voltas que ficam fora da conta
+
+- as que você tirou do relatório (marcadas como batida, box, erro...);
+- as parciais e as de gravação incompleta;
+- um **pico isolado**: volta mais de 2% acima das *duas* vizinhas (1:35 entre
+  duas 1:26). É cara de erro ou incidente, e o programa diz qual foi. Desgaste
+  não cai nessa regra, porque o pneu cai aos poucos — e a última volta do
+  stint nunca é descartada, porque é onde o pneu despenca.
+
+A idade do pneu continua contando as voltas descartadas: o pneu gastou nelas.
+
+### Como cada pneu é modelado
 
 **1. Modelo de cada composto.** De cada volta de treino saem três números:
 quantas voltas o jogo de pneus já rodou (idade), quantos litros havia a bordo,
@@ -554,44 +627,20 @@ intervalo treinado ele segue com a inclinação da borda — não continua a
 curvatura da parábola, porque isso explode: num teste, uma parábola ajustada
 nas voltas 0 a 4 e avaliada na volta 25 devolveu 18 s de tempo de volta.
 
-**3. Monte Carlo** nas finalistas, com o vetor de coeficientes sorteado **uma
-vez por corrida**, em bloco. Sortear volta a volta faria o erro se cancelar na
-soma e a incerteza sairia pequena demais.
-
 ### Cobertura do treino
 
-O topo da aba mostra, por composto, o que a sessão já tem e **o que falta
-rodar** — pensado para você olhar enquanto ainda está na pista e dá para
-completar:
+O topo da aba mostra, por pneu, se dá para calcular (5 voltas bastam) e o que
+**melhoraria a conta**: um stint mais longo (12+ voltas) mostra onde o pneu
+começa a cair, e um segundo stint com o tanque bem diferente separa o pneu do
+combustível. Medido aqui: com 5 voltas a degradação sai com ±0,19 s/volta, com
+12 voltas ±0,06.
 
-```
-[PRONTO] Racing Soft     2 stint(s), 12 voltas | cargas 38 a 100 L (amplitude 62)
-[FALTA ] Racing Medium   2 stint(s), 12 voltas | cargas 88 a 100 L (amplitude 12)
-           -> as cargas dos stints estão parecidas (88 a 100 L); separe-as em
-              pelo menos 30 L
-[FALTA ] Racing Hard     1 stint(s),  2 voltas | cargas 93 a 93 L
-           -> rode ao menos 5 voltas (tem 2)
-           -> rode um segundo stint deste composto com o tanque bem diferente
-```
+### Separar o pneu do combustível (opcional)
 
-### Roteiro de treino
-
-Tudo numa sessão só. Por composto, **dois stints com tanques bem afastados**:
-
-| stint | tanque | voltas |
-|---|---|---|
-| 1 | cheio | 6+ |
-| 2 | ~35% | 6+ |
-
-Depois é só rotular em Sessão → "Pneus / stints...". A separação dos fatores
-foi validada com pneus de comportamento conhecido nesse formato: o efeito do
-combustível saiu +0,0204 / +0,0195 / +0,0164 s por litro contra 0,020 real, e
-a ordem de dureza dos compostos saiu certa.
-
-### O que precisa do seu treino
-
-**Dois tanques por composto.** Dentro de um stint, idade do pneu e combustível
-queimado são inseparáveis — a volta 5 sempre tem 5 voltas de pneu *e* 5 de
+Com **um stint por pneu** os tempos valem como foram medidos — pneu e
+combustível juntos, que é o que você vê na pista. Para o programa separar os
+dois efeitos, precisa de **dois tanques por composto**. Dentro de um stint,
+idade do pneu e combustível queimado são inseparáveis — a volta 5 sempre tem 5 voltas de pneu *e* 5 de
 tanque. Medido nos dados reais daqui: correlação **−0,99999**. Nenhuma
 regressão separa isso.
 
@@ -609,24 +658,6 @@ Validado com compostos de comportamento conhecido, 6 voltas em dois tanques:
 
 A ordem sai certa e as magnitudes ficam próximas. Com um tanque só, o
 programa recusa separar e avisa.
-
-### Lendo o resultado
-
-A coluna **erro %** é o desvio do tempo total em porcentagem. A coluna
-**"Vence a 1ª"** é a leitura honesta: perto de 50% significa empate técnico, e
-a diferença de alguns décimos na mediana não quer dizer nada.
-
-Por padrão o Monte Carlo mede só a incerteza **do treino** — é ela que
-responde "meu treino sustenta esta escolha?". O desvio da sua pilotagem é
-medido e mostrado à parte, porque responde a outra pergunta: quanto a corrida
-real vai variar.
-
-### Parâmetros
-
-Voltas, paradas mínimas e máximas, composto obrigatório, perda no pit, tempo
-de troca de pneu, vazão de reabastecimento, tanque, e multiplicadores de
-consumo e desgaste do evento. Abastecimento e troca correm em paralelo: a
-parada custa a perda de pit lane mais o maior dos dois.
 
 ## Identificação automática de carro e pista
 
