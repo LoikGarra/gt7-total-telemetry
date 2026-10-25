@@ -56,8 +56,10 @@ Para investigar: `GT7_LOG=DEBUG`; o log fica em `logs/`.
 
 - Python 3.14 / Tk 9.0 (3.13 / Tk 8.6 também instalado: `py -3.13`).
   Terminal aberto antes de instalar algo não vê o PATH novo.
-- `pkill` não existe no Git Bash: sai 127 em silêncio. Usar
-  `taskkill //F //IM python.exe` e conferir que o simulador morreu.
+- `pkill` não existe no Git Bash: sai 127 em silêncio. Encerrar o simulador
+  pelo PID (`Start-Process -PassThru` / `$!`) e conferir que morreu —
+  `taskkill //IM python.exe` fecha também o monitor do usuário, se aberto.
+- Piso por pneu: o GT7 manda T/C/G (grama é **G**, não D). O simulador imita.
 - PowerShell 5.1: `Set-Content` grava ANSI e `Out-File -Encoding utf8` põe
   BOM (inclusive em mensagem de commit) — usar `-Encoding utf8` com cuidado ou
   escrever pelo Python/Bash.

@@ -34,6 +34,7 @@ from typing import Any, Dict, Optional
 from gt7 import ai
 from gt7 import analysis as an
 from gt7 import cars
+from gt7 import limites
 from gt7 import log
 from gt7 import protocol as proto
 from gt7 import report as rep
@@ -490,12 +491,14 @@ class App(tk.Tk):
         ttk.Label(topo, text="Capturar:").grid(row=1, column=0, sticky="w",
                                                pady=(6, 0))
         ttk.Combobox(topo, textvariable=self.var_modo, width=24, state="readonly",
-                     values=["Sessão completa", "Uma volta só"]).grid(
+                     values=["Sessão completa", "Uma volta só",
+                             "Mapear limites"]).grid(
             row=1, column=1, padx=(6, 14), pady=(6, 0), sticky="w")
         ttk.Label(topo, foreground=MUTED,
                   text="\"Uma volta só\" encerra sozinho quando a primeira volta "
-                       "inteira fechar — útil para gravar volta de referência de "
-                       "um replay.").grid(row=1, column=2, columnspan=4,
+                       "inteira fechar — útil para volta de referência de um "
+                       "replay. \"Mapear limites\": voltas devagar rente às "
+                       "bordas, para medir os limites da pista.").grid(row=1, column=2, columnspan=4,
                                           sticky="w", pady=(6, 0))
 
         botoes = ttk.Frame(root)
@@ -581,7 +584,15 @@ class App(tk.Tk):
             else:
                 self._detectar_pista(self.sessao)
                 self._marcar_boxes(self.sessao)
+                if getattr(self, "_mapeando", False):
+                    # volta devagar rente à borda não é volta de corrida
+                    for v in self.sessao.voltas:
+                        if "mapeamento" not in v.flags:
+                            v.flags.append("mapeamento")
+                        v.incluida = False
                 caminho = ses.salvar(self.sessao)
+                self._aprender_limites(self.sessao,
+                                       avisar=getattr(self, "_mapeando", False))
                 self.lbl_sessao.configure(
                     text="Sessão encerrada · %d voltas · salva em %s"
                          % (len(self.sessao.voltas), os.path.basename(caminho)))
@@ -598,6 +609,17 @@ class App(tk.Tk):
         save_config(cfg)
         modo = ("volta_unica" if self.var_modo.get().startswith("Uma")
                 else "sessao")
+        self._mapeando = self.var_modo.get().startswith("Mapear")
+        if self._mapeando:
+            messagebox.showinfo(
+                "Mapear limites",
+                "Ande devagar (60 a 100 km/h) com as rodas da ESQUERDA passando "
+                "pela borda: primeiro a linha entre o asfalto e a zebra, depois "
+                "a borda de fora da zebra. Faça uma volta assim, e outra com as "
+                "rodas da DIREITA.\n\nCada vez que um pneu troca de piso "
+                "(asfalto, zebra, grama), o ponto vira borda medida. As voltas "
+                "desta sessão ficam fora dos relatórios e da estratégia; os "
+                "pontos se somam aos de outras sessões da mesma pista.")
         self.recorder = ses.SessionRecorder(self.var_pista.get().strip(), "",
                                             self.var_notas.get().strip(),
                                             modo=modo)
@@ -607,6 +629,31 @@ class App(tk.Tk):
         self.sessao = None
         self.btn_sessao.configure(text="Encerrar sessão")
         self.tree_voltas.delete(*self.tree_voltas.get_children())
+
+    def _aprender_limites(self, sessao, avisar: bool = False) -> None:
+        """Soma as bordas que os pneus cruzaram aos limites da pista.
+
+        Toda sessão contribui, não só as de mapeamento: qualquer pneu na
+        zebra é um ponto medido. Abrir de novo a mesma sessão não duplica.
+        """
+        pista = (sessao.pista or sessao.pista_auto or "").strip()
+        if not pista:
+            if avisar:
+                messagebox.showwarning(
+                    "Mapear limites", "Informe a pista da sessão: os limites "
+                    "são guardados por pista.")
+            return
+        try:
+            novos = limites.aprender(pista, sessao)
+        except Exception:
+            _reg.exception("falha ao aprender os limites de %s", pista)
+            return
+        if avisar:
+            corr = ui_report.corredor_da_sessao(sessao)
+            messagebox.showinfo(
+                "Limites de %s" % pista,
+                "%d ponto(s) de borda novos.\n\n%s"
+                % (novos, limites.resumo(corr) if corr else ""))
 
     def _atualizar_lista_voltas(self):
         self.tree_voltas.delete(*self.tree_voltas.get_children())
@@ -759,6 +806,7 @@ class App(tk.Tk):
         try:
             caminho = ses.importar(origem)
             self.sessao = ses.carregar(caminho)
+            self._aprender_limites(self.sessao)
         except (OSError, ValueError) as exc:
             messagebox.showerror("Importar", str(exc))
             return
@@ -1047,6 +1095,7 @@ class App(tk.Tk):
             if not sel:
                 return
             self.sessao = ses.carregar(sessoes[sel[0]]["caminho"])
+            self._aprender_limites(self.sessao)
             self.var_pista.set(self.sessao.pista)
             self.var_notas.set(self.sessao.notas)
             self.lbl_sessao.configure(

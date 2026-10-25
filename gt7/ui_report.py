@@ -16,6 +16,7 @@ from typing import Any, Dict, List, Optional, Sequence
 from . import ai
 from . import analysis as an
 from . import estrategia as est
+from . import limites
 from . import log
 from . import tkcharts as tc
 from . import tracks
@@ -262,15 +263,16 @@ class PainelSessao(Rolavel):
         self.titulo("Traçado")
         largura_txt = ""
         if corr:
-            largura_txt = (" Faixa de asfalto estimada com %d voltas, largura "
-                           "média de %s m." % (corr["voltas_usadas"],
-                                               tc.num(corr["largura_media"], 1)))
-            if max(corr["largura"]) - min(corr["largura"]) < 0.5:
+            largura_txt = (" Faixa com %d voltas, largura média de %s m."
+                           % (corr["voltas_usadas"],
+                              tc.num(corr["largura_media"], 1)))
+            if (not corr.get("medido")
+                    and max(corr["largura"]) - min(corr["largura"]) < 0.5):
                 largura_txt += (" Suas voltas seguiram praticamente a mesma "
                                 "linha, então a faixa mostrada é pouco mais que "
-                                "a largura do carro — varie o traçado em mais "
-                                "voltas para a estimativa abrir.")
-        self.nota("Melhor volta (V%d) sobre os limites estimados da pista.%s"
+                                "a largura do carro.")
+            largura_txt += " " + limites.resumo(corr)
+        self.nota("Melhor volta (V%d) sobre os limites da pista.%s"
                   % (melhor.numero, largura_txt))
         fora = [(ref["pos_x"][i], ref["pos_z"][i]) for i in range(len(pontos))
                 if ref["off_track"][i] > 0.5]
@@ -1060,12 +1062,26 @@ def _corredor_da_sessao(sessao: Session, n: int = 260) -> Optional[Dict[str, Any
         tracados.append(list(zip(d["pos_x"], d["pos_z"])))
         marcas.append([1 if x > 0.4 else 0 for x in d["off_track"]])
     try:
-        return tracks.corredor(tracados, marcas, n=n)
+        corr = tracks.corredor(tracados, marcas, n=n)
     except Exception:
         # O tracado some do grafico sem explicacao quando isto falha.
         _reg.exception("falha ao montar o corredor da pista (%d voltas)",
                        len(tracados))
         return None
+    # Onde os pneus mediram a borda — nesta sessão ou em qualquer outra da
+    # mesma pista —, a borda medida substitui a estimada.
+    try:
+        pista = (sessao.pista or sessao.pista_auto or "").strip()
+        pontos = limites.pontos_da_pista(pista) if pista else []
+        pontos += [[e["x"], e["z"], e["lado"], e["tipo"]]
+                   for e in limites.eventos_da_sessao(sessao)]
+        return limites.aplicar(corr, pontos) if corr else corr
+    except Exception:
+        _reg.exception("falha ao aplicar os limites medidos")
+        return corr
+
+
+corredor_da_sessao = _corredor_da_sessao   # nome público, usado pelo monitor
 
 
 def _numero(texto: Any, nome: str, inteiro: bool = False) -> float:

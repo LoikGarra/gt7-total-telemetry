@@ -405,10 +405,16 @@ def build_packet(carro: Carro, packet_id: int, ptype: str,
         put("energy_recovery", carro.freio * 18.0)
 
     if ptype == proto.PACKET_C:
+        # Letras como o jogo manda (FL FR RL RR): G é grama — não D, como a
+        # documentação dizia e este simulador repetia, o que escondeu por um
+        # mês que o programa nunca detectava saída de pista. Na zebra quem
+        # pisa são as duas rodas DE UM LADO, o de dentro da curva.
         if carro.fora_restante > 0:
-            put("surface_type", b"DDDD")      # quatro rodas na grama
+            put("surface_type", b"GGGG")      # quatro rodas na grama
+        elif carro.na_zebra:
+            put("surface_type", b"TCTC" if carro.a_lat > 0 else b"CTCT")
         else:
-            put("surface_type", b"TTCC" if carro.na_zebra else b"TTTT")
+            put("surface_type", b"TTTT")
         put("current_lap_ms", int(carro.t_volta * 1000))
         put("wheel_steer_angle_l", carro.a_lat / 55.0)
         put("wheel_steer_angle_r", carro.a_lat / 55.0)

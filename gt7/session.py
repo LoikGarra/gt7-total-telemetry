@@ -69,13 +69,26 @@ FLAGS_VOLTA = {
     "referencia": "volta de referência",
     "outro": "outro problema",
     "incompleta": "gravação incompleta",
+    "mapeamento": "volta de mapeamento de limites",
 }
+
+
+def rodas_fora(surf: str) -> int:
+    """Quantos pneus estão fora do asfalto e da zebra.
+
+    O jogo manda uma letra por pneu (FL FR RL RR): T asfalto, C zebra, G
+    grama. A documentação da comunidade dizia "D" para fora da pista, e o
+    programa contava só o D — que o GT7 não manda: em 25/10/2026, 4733
+    amostras de G e nenhuma saída de pista registrada em sessão nenhuma.
+    Qualquer letra que não seja T nem C conta (terra e areia também).
+    """
+    return sum(1 for c in surf or "" if c not in "TC")
 
 
 def _amostra(d: Dict[str, Any], t_ms: int, dist_m: float) -> tuple:
     """Extrai de um pacote decodificado só os canais que a sessão guarda."""
     surf = d.get("surface_type_str", "")
-    fora = sum(1 for c in surf if c == "D")
+    fora = rodas_fora(surf)
     return (
         t_ms, dist_m, d["packet_id"],
         d["position_x"], d["position_y"], d["position_z"],
@@ -401,6 +414,27 @@ def salvar(sessao: Session, caminho: Optional[str] = None) -> str:
     return caminho
 
 
+_I_SURF = CHANNEL_IDX["surface"]
+_I_FORA = CHANNEL_IDX["off_track"]
+
+
+def _refazer_fora(amostras: List[tuple]) -> List[tuple]:
+    """Recalcula `off_track` a partir do piso gravado.
+
+    Sessões gravadas antes de 25/10/2026 têm `off_track` sempre 0 (o erro da
+    letra D, ver `rodas_fora`), mas o piso de cada pneu ficou gravado certo —
+    então dá para refazer na leitura, sem mexer no arquivo.
+    """
+    saida = amostras
+    for k, a in enumerate(amostras):
+        f = 1 if rodas_fora(a[_I_SURF]) >= 2 else 0
+        if a[_I_FORA] != f:
+            if saida is amostras:
+                saida = list(amostras)
+            saida[k] = a[:_I_FORA] + (f,) + a[_I_FORA + 1:]
+    return saida
+
+
 def carregar(caminho: str) -> Session:
     con = sqlite3.connect(caminho)
     cur = con.cursor()
@@ -442,8 +476,9 @@ def carregar(caminho: str) -> Session:
             v.nota = linha_v[6] or ""
         if tem_pneu:
             v.pneu = linha_v[7 if tem_flags else 5] or ""
-        v.amostras = list(cur.execute(
-            "SELECT %s FROM amostra WHERE volta_id=? ORDER BY rowid" % campos, (vid,)))
+        v.amostras = _refazer_fora(list(cur.execute(
+            "SELECT %s FROM amostra WHERE volta_id=? ORDER BY rowid" % campos,
+            (vid,))))
         s.voltas.append(v)
     con.close()
     _consertar_tempos(s)

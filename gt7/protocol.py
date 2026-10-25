@@ -232,7 +232,7 @@ FIELDS_TILDE_EXTRA: List[Field] = [
 
 # --- Pacote C (+24 bytes) --------------------------------------------------
 FIELDS_C_EXTRA: List[Field] = [
-    Field("surface_type", "4s", G_C, "Tipo de piso por pneu", "", "T=asfalto C=zebra D=terra/grama"),
+    Field("surface_type", "4s", G_C, "Tipo de piso por pneu", "", "T=asfalto C=zebra G=grama (outras letras: fora)"),
     Field("current_lap_ms", "i", G_C, "Tempo da volta atual", "ms"),
     Field("wheel_steer_angle_l", "f", G_C, "Ângulo roda esquerda", "rad"),
     Field("wheel_steer_angle_r", "f", G_C, "Ângulo roda direita", "rad"),

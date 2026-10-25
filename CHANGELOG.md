@@ -10,6 +10,59 @@ mudança.
 
 ---
 
+## 25/10/2026 — Limites da pista medidos pelos pneus
+
+**Defeito grave achado no caminho: nenhuma saída de pista era detectada.**
+`_amostra` contava como fora o pneu com letra **D**, que é o que a
+documentação da comunidade dizia; o GT7 manda **G** para grama. Na sessão de
+Road Atlanta: 4733 amostras de G, `off_track` zero em todas. O simulador
+mandava `DDDD`, por isso nada falhou em teste por um mês. Afetava a coluna
+"Fora" das voltas, as marcas no mapa e as âncoras do corredor. Agora qualquer
+letra que não seja T nem C conta (`session.rodas_fora`), e `carregar`
+recalcula `off_track` a partir do piso gravado — sessões antigas passam a
+mostrar as saídas sem mexer nos arquivos. O simulador manda `GGGG` e, na
+zebra, as rodas de um lado (`TCTC`/`CTCT`) em vez das traseiras (`TTCC`).
+
+**`gt7/limites.py` (novo).** Onde um pneu troca de piso, a posição daquele
+pneu é um ponto medido da borda: asfalto↔zebra (linha), zebra↔grama (fora
+da zebra), asfalto↔grama (borda sem zebra).
+
+Geometria conferida nos dados, não suposta: a ordem das letras é FL FR RL
+RR, e os pneus 1 e 3 ficam do lado `(-dz, dx)` do rumo no plano x-z — nas
+curvas que giram para esse lado, eram eles que pisavam na zebra do ápice
+(35% e 31% das amostras de zebra, contra 18% e 16%; no outro sentido, o
+inverso: 42%/39% contra 10%/9%).
+
+Validação com sessões reais:
+
+| | |
+|---|---|
+| Autopolis, duas sessões (07/09 e 09/09), mesmo ponto da pista | diferença mediana 0,32 m, 90% abaixo de 0,80 m |
+| largura da zebra (borda de fora − linha) | 0,7 m Road Atlanta, 0,8 m Autopolis |
+| largura pelo método antigo (envelope das voltas) | 6,7 m em Road Atlanta — estreita demais |
+| cobertura numa sessão de corrida normal | borda de fora 3-7% da volta, linha da zebra 15-26% |
+
+Os pontos se acumulam por pista em `dados/limites_pistas.json` (grade de
+25 cm para não duplicar; a mesma sessão não soma duas vezes), a partir de
+TODA sessão encerrada, aberta ou importada. Para cobrir a volta inteira,
+modo de captura novo **"Mapear limites"**: voltas devagar rente a cada borda;
+as voltas recebem a marcação "volta de mapeamento" e ficam fora dos
+relatórios e da estratégia.
+
+No mapa, `limites.aplicar` troca a borda estimada pela medida (mediana dos
+afastamentos por ponto da referência; lacunas de até 4 pontos interpoladas;
+onde só a linha da zebra foi medida, borda = linha + largura da zebra). O
+relatório diz quanto de cada lado é medido. Bases da pista real foram
+avaliadas e descartadas: a TUM Racetrack Database cobre 25 circuitos (Road
+Atlanta e Autopolis não), com largura de satélite sem precisão declarada e
+medindo asfalto, não a linha do limite.
+
+Testes: `tests/test_limites.py` (12), incluindo a regressão da letra G.
+Ponta a ponta com o simulador: 214 amostras fora da pista detectadas (antes
+seriam 0) e pontos de borda dos dois lados.
+
+---
+
 ## 25/10/2026 — Análise do treino real de Road Atlanta
 
 Primeira sessão real depois da troca de computador: Nissan GT-R Gr.4, Road

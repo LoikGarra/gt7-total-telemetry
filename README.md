@@ -682,17 +682,43 @@ quando você confirma, a **assinatura de forma** do traçado fica guardada em
 
 ## Limites da pista no mapa
 
-O jogo não transmite a geometria do circuito, e não existe base pública com o
-polígono real das pistas do GT7. O que o programa faz é **estimar a faixa de
-asfalto** a partir das suas próprias voltas: monta uma linha de referência,
-mede o quanto cada volta se afasta dela para cada lado e soma a largura do
-carro. Os pontos em que a telemetria reporta zebra ou grama sob os pneus
-(`surfaceType` do pacote C) empurram a borda daquele lado — são âncoras reais,
-não chute.
+O jogo não transmite a geometria do circuito. Mas o pacote C diz, 60 vezes
+por segundo e **para cada pneu**, em que piso ele está: asfalto, zebra ou
+grama. Onde um pneu troca de piso passa uma borda — e com a posição e o rumo
+do carro dá para saber onde estava aquele pneu. São pontos **medidos** do
+limite do jogo:
 
-Consequência prática: com poucas voltas na mesma linha a faixa fica pouco mais
-larga que o carro, e o relatório avisa isso. Quanto mais voltas e mais variação
-de traçado, mais a estimativa abre em direção ao limite verdadeiro.
+| Troca | Borda |
+|---|---|
+| asfalto ↔ zebra | a linha do limite da pista |
+| zebra ↔ grama | a borda de fora da zebra |
+| asfalto ↔ grama | a borda do asfalto, onde não há zebra |
+
+**Toda sessão contribui**: cada vez que um pneu pisa na zebra, é um ponto. Os
+pontos se acumulam por pista em `dados/limites_pistas.json` — as coordenadas
+do jogo são fixas para cada traçado, então sessões diferentes se somam
+(medido em Autopolis: duas sessões concordam em 0,3 m na mediana).
+
+Voltas de corrida tocam pouco a borda de fora, então existe o modo de
+captura **Mapear limites**:
+
+1. Em Sessão → Capturar, escolha **"Mapear limites"** e abra a sessão.
+2. Ande devagar (60 a 100 km/h) com as rodas da **esquerda** passando pela
+   borda — a linha entre asfalto e zebra e a borda de fora da zebra. Uma volta
+   assim, e outra com as rodas da **direita**.
+3. Encerre: o programa diz quanto de cada lado da volta ficou medido. As
+   voltas dessa sessão ficam fora dos relatórios e da estratégia.
+
+No mapa, onde há borda medida ela substitui a estimativa; onde só a linha da
+zebra foi medida, a borda fica uma largura de zebra além (0,7 m em Road
+Atlanta, 0,8 m em Autopolis, medidos). No resto continua a **estimativa**
+antiga, pelo envelope das suas voltas — que tende a ser estreita: dava 6,7 m
+em Road Atlanta. O relatório diz quanto de cada lado é medido.
+
+É o limite **do jogo**, que é o que vale para a sua volta. Bases públicas da
+pista real (a TUM Racetrack Database, por exemplo) cobrem poucos circuitos,
+têm a largura tirada de satélite sem precisão declarada e medem o asfalto,
+não a linha do limite — por isso não são usadas.
 
 ## Nome do carro
 
