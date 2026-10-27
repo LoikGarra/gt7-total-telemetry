@@ -77,6 +77,9 @@ Para investigar: `GT7_LOG=DEBUG`; o log fica em `logs/`.
   pneu, tempos extras) e o treino entra de várias sessões. Ele raciocina com
   um stint por pneu, pneu e combustível juntos — separar os dois é sugestão,
   não requisito.
-- Pendências: validar a estratégia com treino real; volta fantasma ao vivo;
+- Pendências: validar a estratégia fora da amostra (treino num dia, corrida
+  noutro — a corrida de 26/10 bateu em 0,16%, mas com o modelo dela mesma);
+  medir a parada pela telemetria e sugerir na aba Estratégia; volta fantasma
+  ao vivo;
   exportar para MoTeC i2; acumular sessões da mesma pista para os limites do
   asfalto.

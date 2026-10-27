@@ -227,10 +227,13 @@ python gt7_relatorio.py --excluir 1 7 --abrir  # tira voltas e abre no navegador
 Quatro situações põem no relatório uma volta que não deveria estar lá, e todas
 enganam porque a distância parece normal:
 
-- **Largada.** A volta 1 de uma corrida começa no grid, atrás da linha, e
-  parada: não é volta lançada. O gravador a marca quando o pacote diz que é
-  corrida (total de voltas maior que zero); nas sessões antigas, qualquer
-  volta inteira que comece com o carro parado ganha a mesma marcação.
+- **Largada.** Numa corrida o contador fica em 0 no grid e vira 1 na linha,
+  mas o tempo que o jogo dá à volta 1 conta desde a largada (1:36 numa pista
+  de 1:27). O gravador a marca quando o pacote diz que é corrida (total de
+  voltas maior que zero); nas sessões antigas, a volta 1 que começa parada.
+- **Box.** A volta com a parada (combustível subindo, trecho longo devagar,
+  pneus esfriando de uma vez) e a **volta de entrada**, que termina no pit
+  lane bem mais devagar que as outras.
 - **Volta de saída do box.** Começa no fim do pit lane, então é mais curta
   (87% em Road Atlanta) e o jogo dá a ela um "tempo de volta" impossível
   (1:19 numa pista de 1:26). Toda volta abaixo de 97% da distância típica
@@ -277,7 +280,15 @@ problema** — e "Anotar..." para escrever o que houve. Marcar box, batida,
 saída ou erro de frenagem **tira a volta do relatório automaticamente**, para
 não sujar a média e a consistência. As marcações aparecem na tabela do
 relatório e vão junto no contexto da IA, que leva em conta o problema antes de
-atribuir a diferença à pilotagem.
+atribuir a diferença à pilotagem. O item do menu alterna: numa volta que já
+tem a marcação, ele aparece como **"Desmarcar"**.
+
+**"Incluir todas"** volta ao padrão: as voltas inteiras dentro, menos as que
+têm marcação de problema (box, batida, saída, erro de frenagem, largada,
+gravação incompleta, mapeamento) — essas ficam fora, e a barra diz quantas. Para incluir uma
+delas mesmo assim, duplo clique nela. A estratégia ignora essas voltas (e as
+marcadas com tráfego) mesmo quando incluídas no relatório: elas medem o
+problema, não o pneu.
 
 O programa também **detecta paradas nos boxes sozinho** ao encerrar a sessão,
 por três sinais independentes: combustível subindo (reabastecimento), trecho

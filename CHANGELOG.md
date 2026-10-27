@@ -10,6 +10,47 @@ mudança.
 
 ---
 
+## 27/10/2026 — Corrida real de Road Atlanta: box, marcações e validação
+
+Sessão de 26/10/2026: Nissan GT-R Gr.4, corrida de 27 voltas com uma parada
+(30 voltas gravadas, 47,6 MB). Funcionou o que entrou em 25/10: pista
+reconhecida pela posição (100%), 1528 pontos de borda aprendidos, tanque de
+100 L gravado, saídas de pista contadas (20 a 135 amostras por volta, depois
+da correção da letra G), 500.961 pacotes sem nenhum perdido.
+
+**A estratégia reproduz a corrida.** Era a pendência "validar com treino
+real". Modelo ajustado nos dois stints (pneu +0,20 s/volta, desvio 0,41 s),
+estratégia corrida (13 + 14), largada (+9,4 s) e parada medidas: **39:52.7
+contra 39:56.5 reais (−3,9 s, 0,16%)**, e o real dentro da faixa de 90% do
+Monte Carlo (39:47.5 a 39:58.0). Stint 2: 1131,9 s × 1131,0 s. A diferença do
+stint 1 é quase toda a volta 9 (+3,4 s, descartada como pico). Ressalva: o
+modelo saiu desta mesma corrida — confere a simulação, não a previsão.
+
+**Parada medida pela telemetria: 33,4 s** (entrada 1:29.096 + parada
+1:58.370 − 2 × mediana 1:27.029) — exatamente o número que o piloto usava.
+
+Defeitos:
+
+| Defeito | O que aconteceu | Correção |
+|---|---|---|
+| "Incluir todas" desfazia as marcações | a volta 1 (tempo com a largada), a de entrada e a da parada estavam de volta na média | volta ao padrão: limpas dentro, com marcação de problema (`FLAGS_TIRAM`) fora — inclusive as reincluídas antes —, e diz quantas; duplo clique reinclui uma a uma |
+| O menu "Marcar: X" desmarcava | o box detectado na volta 14 sumiu ao "marcar" de novo | rótulo diz "Desmarcar" quando a volta já tem a marcação |
+| Volta de entrada no box não era detectada | a 13 termina a 83 km/h (as outras a ~196), só marcada à mão | `detectar_boxes` acha a volta que termina abaixo de 60% da velocidade típica antes de uma parada; tipo `entrada`, que não corta stint |
+| "largada" na volta da parada | o box de Road Atlanta fica logo depois da linha: a volta 14 começa a 50 km/h e para — e a regra de 25/10 a chamou de largada | `marcar_largadas` só olha a volta 1 |
+| Volta de box reincluída entrava no modelo do pneu | a 1:58 é a 1ª do stint 2, e a regra do pico só olha voltas do meio | o modelo ignora volta com marcação de problema, e também tráfego e "outro" (`FLAGS_FORA_DO_MODELO`), mesmo reincluída |
+| Aba Relatório: 3,2–3,7 s com 30 voltas | `detectar_boxes` refazia tudo em cada chamada (duas por tela) | resultado por volta no cache da volta: 1,8 s (1,2 s ao remontar) |
+
+Correção do que foi escrito em 25/10: numa corrida o contador fica em **0 no
+grid** e vira 1 **na linha**; a volta 1 não começa parada. Ela continua fora
+das contas porque o tempo oficial dela conta desde a largada (1:36.4 contra
+1:26.7; a telemetria cobre 6,8 s a menos).
+
+Testes: `tests/test_box.py` (corrida sintética com entrada e parada depois da
+linha, cache, "Incluir todas", rótulo do menu, modelo com volta marcada).
+113 no total.
+
+---
+
 ## 25/10/2026 — Pista reconhecida pela posição; largada; tanque do carro
 
 Aprendido com dois projetos de telemetria do GT7 (zetetos/gt-telemetry, em

@@ -1,0 +1,163 @@
+"""Paradas nos boxes, voltas de entrada e marcações (corrida de 26/10/2026)."""
+
+import os
+import sys
+import tkinter as tk
+import types
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from gt7 import analysis as an, estrategia as est, session as ses  # noqa: E402
+from gt7.session import CHANNEL_IDX as I, CHANNEL_NAMES, Lap, Session  # noqa: E402
+
+N = 600          # amostras por volta (o detector só olha voltas com 60+)
+
+
+def _volta(numero, tempo_s, vel, comb, temp=80.0):
+    """Volta com perfis de velocidade e combustível dados por função de
+    f = 0..1 (fração da volta)."""
+    v = Lap(numero)
+    v.tempo_ms = int(tempo_s * 1000)
+    vazio = [0] * len(CHANNEL_NAMES)
+    vazio[I["surface"]] = "TTTT"
+    dist = 0.0
+    for k in range(N):
+        f = k / (N - 1.0)
+        a = list(vazio)
+        a[I["t_ms"]] = int(tempo_s * 1000 * f)
+        a[I["speed_kmh"]] = vel(f)
+        dist += vel(f) / 3.6 * tempo_s / N
+        a[I["dist_m"]] = dist
+        a[I["fuel"]] = comb(f)
+        for r in ("fl", "fr", "rl", "rr"):
+            a[I["tyre_temp_" + r]] = temp
+        v.amostras.append(tuple(a))
+    return v
+
+
+def _corrida():
+    """Voltas 1-5 normais; a 6 entra no box (termina a 50 km/h); a 7 para
+    logo depois da linha e reabastece; 8-10 normais."""
+    s = Session(pista="Teste")
+    comb = [100.0]
+
+    def normal(n):
+        c0 = comb[0]
+        comb[0] -= 6.0
+        return _volta(n, 87.0, lambda f: 196.0, lambda f: c0 - 6.0 * f)
+
+    for n in range(1, 6):
+        s.voltas.append(normal(n))
+    c0 = comb[0]
+    comb[0] -= 6.0
+    s.voltas.append(_volta(6, 89.0, lambda f: 196.0 if f < 0.95 else 50.0,
+                           lambda f: c0 - 6.0 * f))
+    c0 = comb[0]
+    comb[0] = 80.0
+    s.voltas.append(_volta(7, 118.0,
+                           lambda f: 50.0 if f < 0.05 else 0.0 if f < 0.3 else 196.0,
+                           lambda f: c0 if f < 0.1 else 80.0 if f >= 0.3 else
+                           c0 + (80.0 - c0) * (f - 0.1) / 0.2))
+    for n in range(8, 11):
+        s.voltas.append(normal(n))
+    return s
+
+
+class Boxes(unittest.TestCase):
+
+    def test_parada_e_entrada(self):
+        achados = {(b["volta"], b["tipo"]) for b in an.detectar_boxes(_corrida())}
+        self.assertIn((7, "parada"), achados)
+        self.assertIn((6, "entrada"), achados)
+        self.assertEqual(len(achados), 2)
+
+    def test_entrada_nao_corta_o_stint(self):
+        stints = an.segmentar_stints(_corrida())
+        self.assertEqual([st["numeros"] for st in stints],
+                         [[1, 2, 3, 4, 5, 6], [7, 8, 9, 10]])
+
+    def test_deteccao_fica_no_cache_da_volta(self):
+        s = _corrida()
+        an.detectar_boxes(s)
+        parada = s.voltas[6]
+        self.assertIn("box", parada._cache_analise)
+        # uma segunda chamada devolve o mesmo achado, sem recalcular
+        self.assertIs(an.detectar_boxes(s)[0], parada._cache_analise["box"])
+
+    def test_parada_logo_depois_da_linha_nao_e_largada(self):
+        # a volta 7 começa a 50 km/h e para: é box, não largada
+        s = _corrida()
+        ses.marcar_largadas(s)
+        self.assertNotIn("largada", s.voltas[6].flags)
+
+
+class MarcacoesEModelo(unittest.TestCase):
+
+    def test_volta_marcada_reincluida_fica_fora_do_modelo_do_pneu(self):
+        s = _corrida()
+        for v in s.voltas:
+            v.pneu = "Racing Soft"
+        s.voltas[6].flags = ["box"]            # a parada, 1:58
+        s.voltas[6].incluida = True            # reincluída à mão
+        m = est.modelos_da_sessao(s)["Racing Soft"]
+        self.assertNotIn(118.0, m["voltas_s"])
+        s.voltas[3].flags = ["trafego"]        # tráfego também não mede o pneu
+        m = est.modelos_da_sessao(s)["Racing Soft"]
+        # 1º stint sem a idade 3 (tráfego); 2º sem a idade 0 (a parada) —
+        # e a idade continua contando as voltas que ficaram de fora
+        self.assertEqual(m["idades"], [0.0, 1.0, 2.0, 4.0, 5.0, 1.0, 2.0, 3.0])
+
+    def test_incluir_todas_respeita_as_marcacoes(self):
+        import gt7_monitor
+        s = _corrida()
+        for v in s.voltas:
+            v.incluida = False
+        s.voltas[0].flags = ["largada"]
+        s.voltas[5].flags = ["box"]
+        s.voltas[5].incluida = True            # reincluída antes: volta ao padrão
+        rotulo = {}
+        falso = types.SimpleNamespace(
+            sessao=s, lbl_sessao=types.SimpleNamespace(
+                configure=lambda **k: rotulo.update(k)),
+            _salvar_inclusao=lambda: None, _atualizar_lista_voltas=lambda: None,
+            _atualizar_paineis=lambda: None)
+        gt7_monitor.App._marcar_todas(falso, True)
+        self.assertFalse(s.voltas[0].incluida)
+        self.assertFalse(s.voltas[5].incluida)
+        self.assertTrue(all(v.incluida for k, v in enumerate(s.voltas)
+                            if k not in (0, 5)))
+        self.assertIn("2 volta(s)", rotulo["text"])
+        gt7_monitor.App._marcar_todas(falso, False)   # excluir todas, todas
+        self.assertFalse(any(v.incluida for v in s.voltas))
+
+
+class MenuDaVolta(unittest.TestCase):
+
+    def test_rotulo_diz_se_marca_ou_desmarca(self):
+        import gt7_monitor
+        try:
+            raiz = tk.Tk()
+        except tk.TclError as exc:
+            self.skipTest("sem display: %s" % exc)
+        raiz.withdraw()
+        try:
+            menu = tk.Menu(raiz, tearoff=0)
+            for rotulo in ses.FLAGS_VOLTA.values():
+                menu.add_command(label="Marcar: " + rotulo)
+            falso = types.SimpleNamespace(menu_volta=menu)
+            v = Lap(14)
+            v.flags = ["box"]
+            gt7_monitor.App._rotular_menu(falso, v)
+            chaves = list(ses.FLAGS_VOLTA)
+            self.assertTrue(menu.entrycget(chaves.index("box"), "label")
+                            .startswith("Desmarcar:"))
+            self.assertTrue(menu.entrycget(chaves.index("batida"), "label")
+                            .startswith("Marcar:"))
+        finally:
+            raiz.destroy()
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -483,6 +483,81 @@ def pontos_por_distancia(v: Lap, canal: str, n: int = 300,
 # ---------------------------------------------------------------------------
 # Paradas nos boxes
 # ---------------------------------------------------------------------------
+def _box_da_volta(v: Lap) -> Optional[Dict[str, Any]]:
+    """Os sinais de box de uma volta só. Guardado no cache da volta: depende
+    só das amostras, e a detecção roda várias vezes por tela (stints,
+    composto, notas do relatório) — eram 0,6 s a cada vez numa sessão de 30
+    voltas."""
+    c = _cache(v)
+    if "box" in c:
+        return c["box"]
+    achado = None
+    comb = v.canal("fuel")
+    vel = v.canal("speed_kmh")
+    t = v.canal("t_ms")
+    dist = v.canal("dist_m")
+    temps = {r: v.canal("tyre_temp_" + r) for r in RODAS}
+    n = len(vel)
+
+    sinais = []
+    forte = False
+
+    # 1) reabastecimento: maior subida sobre o mínimo visto até ali (O(n))
+    ganho, minimo = 0.0, comb[0]
+    for x in comb:
+        minimo = min(minimo, x)
+        ganho = max(ganho, x - minimo)
+    if ganho > 1.0:
+        sinais.append("reabastecimento (+%.1f L)" % ganho)
+        forte = True
+
+    # 2) trecho longo em baixa velocidade
+    lento_ini, maior, trecho = None, 0.0, None
+    for i, x in enumerate(vel):
+        if x < 60 and lento_ini is None:
+            lento_ini = i
+        elif x >= 60 and lento_ini is not None:
+            dur = (t[i - 1] - t[lento_ini]) / 1000.0
+            if dur > maior:
+                maior, trecho = dur, (lento_ini, i - 1)
+            lento_ini = None
+    if lento_ini is not None:
+        dur = (t[-1] - t[lento_ini]) / 1000.0
+        if dur > maior:
+            maior, trecho = dur, (lento_ini, n - 1)
+    if maior > 10.0:
+        sinais.append("%.0f s abaixo de 60 km/h" % maior)
+        forte = True
+
+    # 3) troca de pneus: queda grande em ~4 s, nas quatro, e devagar
+    jan = 240                      # 4 s a 60 Hz
+    melhor_queda, onde = 0.0, None
+    for i in range(jan, n):
+        if vel[i] > 80:
+            continue               # em velocidade alta é só resfriamento
+        queda = min(temps[r][i - jan] - temps[r][i] for r in RODAS)
+        if queda > melhor_queda:
+            melhor_queda, onde = queda, i
+    if melhor_queda > 20 and maior > 4.0:
+        sinais.append("troca de pneus (−%.0f °C nos quatro em 4 s)"
+                      % melhor_queda)
+        forte = True
+
+    if sinais and forte:
+        achado = {
+            "volta": v.numero,
+            "lap": v,
+            "sinais": sinais,
+            "tipo": "parada",
+            "confianca": min(1.0, 0.3 * len(sinais) +
+                             (0.5 if ganho > 1.0 else 0.0)),
+            "dist_m": dist[trecho[0]] if trecho else 0.0,
+            "duracao_lenta_s": maior,
+        }
+    c["box"] = achado
+    return achado
+
+
 def detectar_boxes(sessao: Session) -> List[Dict[str, Any]]:
     """Acha paradas nos boxes por sinais que não ocorrem em volta normal.
 
@@ -496,70 +571,35 @@ def detectar_boxes(sessao: Session) -> List[Dict[str, Any]]:
     A parada só é reportada se pelo menos um sinal forte aparecer.
     """
     achados = []
-    for v in sessao.voltas:
+    voltas = sessao.voltas
+    for v in voltas:
         if len(v.amostras) < 60:
             continue
-        comb = v.canal("fuel")
-        vel = v.canal("speed_kmh")
-        t = v.canal("t_ms")
-        dist = v.canal("dist_m")
-        temps = {r: v.canal("tyre_temp_" + r) for r in RODAS}
-        n = len(vel)
+        a = _box_da_volta(v)
+        if a is not None:
+            achados.append(a)
 
-        sinais = []
-        forte = False
-
-        # 1) reabastecimento: maior subida sobre o mínimo visto até ali (O(n))
-        ganho, minimo = 0.0, comb[0]
-        for x in comb:
-            minimo = min(minimo, x)
-            ganho = max(ganho, x - minimo)
-        if ganho > 1.0:
-            sinais.append("reabastecimento (+%.1f L)" % ganho)
-            forte = True
-
-        # 2) trecho longo em baixa velocidade
-        lento_ini, maior, trecho = None, 0.0, None
-        for i, x in enumerate(vel):
-            if x < 60 and lento_ini is None:
-                lento_ini = i
-            elif x >= 60 and lento_ini is not None:
-                dur = (t[i - 1] - t[lento_ini]) / 1000.0
-                if dur > maior:
-                    maior, trecho = dur, (lento_ini, i - 1)
-                lento_ini = None
-        if lento_ini is not None:
-            dur = (t[-1] - t[lento_ini]) / 1000.0
-            if dur > maior:
-                maior, trecho = dur, (lento_ini, n - 1)
-        if maior > 10.0:
-            sinais.append("%.0f s abaixo de 60 km/h" % maior)
-            forte = True
-
-        # 3) troca de pneus: queda grande em ~4 s, nas quatro, e devagar
-        jan = 240                      # 4 s a 60 Hz
-        melhor_queda, onde = 0.0, None
-        for i in range(jan, n):
-            if vel[i] > 80:
-                continue               # em velocidade alta é só resfriamento
-            queda = min(temps[r][i - jan] - temps[r][i] for r in RODAS)
-            if queda > melhor_queda:
-                melhor_queda, onde = queda, i
-        if melhor_queda > 20 and maior > 4.0:
-            sinais.append("troca de pneus (−%.0f °C nos quatro em 4 s)"
-                          % melhor_queda)
-            forte = True
-
-        if sinais and forte:
-            achados.append({
-                "volta": v.numero,
-                "lap": v,
-                "sinais": sinais,
-                "confianca": min(1.0, 0.3 * len(sinais) +
-                                 (0.5 if ganho > 1.0 else 0.0)),
-                "dist_m": dist[trecho[0]] if trecho else 0.0,
-                "duracao_lenta_s": maior,
-            })
+    # Volta de ENTRADA no box: quando a entrada do pit lane fica antes da
+    # linha, a volta termina no pit lane — devagar — e a parada cai na volta
+    # seguinte. Road Atlanta, 26/10: a volta 13 terminou a 83 km/h (as outras
+    # a ~196) e custou 2 s; só tinha sido marcada à mão. Ela é "entrada", não
+    # "parada": a separação de stints corta só nas paradas.
+    i_v = CHANNEL_IDX["speed_kmh"]
+    finais = sorted(v.amostras[-1][i_v] for v in voltas
+                    if v.amostras and not v.parcial)
+    if finais:
+        tipica = finais[len(finais) // 2]
+        paradas = {id(a["lap"]) for a in achados}
+        for k in range(1, len(voltas)):
+            ant, v = voltas[k - 1], voltas[k]
+            if (id(v) in paradas and id(ant) not in paradas and ant.amostras
+                    and ant.amostras[-1][i_v] < 0.6 * tipica):
+                achados.append({
+                    "volta": ant.numero, "lap": ant, "tipo": "entrada",
+                    "sinais": ["entrada no box (termina a %.0f km/h)"
+                               % ant.amostras[-1][i_v]],
+                    "confianca": 0.6, "dist_m": ant.distancia_m,
+                    "duracao_lenta_s": 0.0})
     return achados
 
 
@@ -1067,7 +1107,9 @@ def segmentar_stints(sessao: Session, queda_c: float = 12.0
     if not todas:
         return []
 
-    voltas_box = {b["volta"] for b in detectar_boxes(sessao)}
+    # só as paradas: a volta de entrada no box ainda é do stint anterior
+    voltas_box = {b["volta"] for b in detectar_boxes(sessao)
+                  if b.get("tipo", "parada") == "parada"}
     cortes = [0]
     for i in range(1, len(todas)):
         anterior = _temp_tipica(todas[i - 1])

@@ -70,8 +70,16 @@ FLAGS_VOLTA = {
     "outro": "outro problema",
     "incompleta": "gravação incompleta",
     "mapeamento": "volta de mapeamento de limites",
-    "largada": "largada (começou parada ou no grid)",
+    "largada": "largada",
 }
+# Marcações que tiram a volta do relatório sozinhas, e que "Incluir todas"
+# não desfaz: volta com elas não é volta representativa. Reincluir uma a uma
+# (duplo clique) continua valendo.
+FLAGS_TIRAM = ("box", "batida", "saida", "erro_freio", "incompleta",
+               "largada", "mapeamento")
+# Para o modelo de pneu da estratégia, também as que o piloto marca sem tirar
+# do relatório: volta com tráfego ou outro problema mede o tráfego, não o pneu.
+FLAGS_FORA_DO_MODELO = FLAGS_TIRAM + ("trafego", "outro")
 
 
 def rodas_fora(surf: str) -> int:
@@ -581,20 +589,25 @@ def _marcar_largada(v: "Lap") -> None:
 
 def marcar_largadas(sessao: "Session", vel_kmh: float = 15.0,
                     janela: int = 180) -> int:
-    """Marca a volta inteira que começa com o carro parado.
+    """Marca a volta 1 que começa com o carro parado (sessões antigas).
 
-    Volta 1 de corrida começa no grid — mais longa que a volta (o grid fica
-    atrás da linha) e com largada parada, então não é volta lançada e não
-    pode entrar na melhor volta, na média nem na estratégia. O gravador
-    marca pela informação do pacote (corrida = total de voltas > 0); isto
-    cobre as sessões antigas e qualquer outra volta inteira que comece
-    parada (saída do box com o box depois da linha). Nas sessões gravadas
-    até 25/10/2026, volta inteira nenhuma começou abaixo de 94 km/h.
+    A volta 1 de corrida não é volta lançada: na corrida real de 26/10/2026
+    o contador ficou em 0 no grid e virou 1 na linha, mas o tempo que o jogo
+    dá à volta 1 conta desde a largada (1:36.4 contra 1:26.7 das seguintes; a
+    telemetria cobre 6,8 s a menos que isso). O gravador a marca pela
+    informação do pacote (corrida = total de voltas > 0); isto cobre as
+    sessões antigas, onde o modo em que o contador já está em 1 no grid
+    deixa a volta 1 começar parada.
+
+    Só a volta 1: na mesma corrida, a volta 14 começou a 50 km/h no pit lane
+    e parou no box logo depois da linha — e virou "largada". Volta com parada
+    é box, e o detector de box já a pega.
     """
     i_v = CHANNEL_IDX["speed_kmh"]
     n = 0
     for v in sessao.voltas:
-        if v.parcial or "largada" in v.flags or not v.amostras:
+        if (v.numero != 1 or v.parcial or "largada" in v.flags
+                or not v.amostras):
             continue
         if min(a[i_v] for a in v.amostras[:janela]) < vel_kmh:
             _marcar_largada(v)

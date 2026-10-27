@@ -32,7 +32,7 @@ import random
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from . import log
-from .session import Lap, Session
+from .session import FLAGS_FORA_DO_MODELO, Lap, Session
 
 _reg = log.obter("estrategia")
 
@@ -439,9 +439,13 @@ def modelos_das_sessoes(sessoes: Sequence[Session], forma: str = "auto",
             # Volta que o piloto tirou do relatório (batida, box, erro)
             # também não entra no ajuste: antes entrava, e uma volta de 1:35
             # no meio de 1:26 puxava a curva inteira.
+            # Fora também a volta com marcação de problema, mesmo que o
+            # piloto a tenha reincluído no relatório: uma volta de box de
+            # 1:58 como 1ª do stint passa pela regra do pico (que só olha
+            # as voltas do meio) e entorta a curva do pneu inteira.
             validas = [(k, v) for k, v in enumerate(st["voltas"])
                        if v.tempo_ms > 0 and not v.parcial and v.incluida
-                       and "incompleta" not in v.flags]
+                       and not any(f in FLAGS_FORA_DO_MODELO for f in v.flags)]
             picos = _voltas_atipicas([v.tempo_ms / 1000.0 for _k, v in validas])
             # A idade conta TODA volta do stint: uma volta tirada do cálculo
             # (erro, tráfego) gastou o pneu do mesmo jeito.
@@ -1015,7 +1019,7 @@ def diagnostico_treino(sessoes) -> Dict[str, Any]:
         pneu = st["pneu"] or next((v.pneu for v in st["voltas"] if v.pneu), "")
         boas = [v for v in st["voltas"]
                 if v.tempo_ms > 0 and not v.parcial and v.incluida
-                and "incompleta" not in v.flags]
+                and not any(f in FLAGS_FORA_DO_MODELO for f in v.flags)]
         if not boas:
             continue
         if not pneu:

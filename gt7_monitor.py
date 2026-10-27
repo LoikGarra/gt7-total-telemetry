@@ -916,7 +916,19 @@ class App(tk.Tk):
         iid = self.tree_voltas.identify_row(evt.y)
         if iid:
             self.tree_voltas.selection_set(iid)
+            self._rotular_menu(self._volta_do_item(iid))
             self.menu_volta.tk_popup(evt.x_root, evt.y_root)
+
+    def _rotular_menu(self, v) -> None:
+        """Cada item alterna: se a volta já tem a marcação, ele a TIRA.
+
+        O rótulo dizia "Marcar" nos dois casos, e na corrida de 26/10/2026 o
+        box que o programa tinha detectado na volta 14 sumiu assim.
+        """
+        for i, (chave, rotulo) in enumerate(ses.FLAGS_VOLTA.items()):
+            tem = v is not None and chave in v.flags
+            self.menu_volta.entryconfigure(
+                i, label=("Desmarcar: " if tem else "Marcar: ") + rotulo)
 
     def _marcar_volta(self, flag):
         """Põe ou tira uma marcação nas voltas selecionadas."""
@@ -933,7 +945,7 @@ class App(tk.Tk):
             else:
                 v.flags.append(flag)
             # uma volta com problema sai do relatório por padrão
-            if flag in ("box", "batida", "saida", "erro_freio") and flag in v.flags:
+            if flag in ses.FLAGS_TIRAM and flag in v.flags:
                 v.incluida = False
         self._salvar_inclusao()
         self._atualizar_lista_voltas()
@@ -1105,11 +1117,30 @@ class App(tk.Tk):
             _reg.exception("falha ao marcar voltas de box")
 
     def _marcar_todas(self, valor: bool):
+        """Inclui ou exclui todas as voltas inteiras.
+
+        "Incluir todas" volta ao conjunto padrão: as voltas limpas dentro e as
+        com marcação de problema (box, largada, gravação incompleta...) fora.
+        Antes incluía tudo, e na corrida de 26/10/2026 a volta 1 (tempo com a
+        largada), a de entrada no box e a da parada estavam na média. Para
+        incluir uma delas mesmo assim, duplo clique nela.
+        """
         if not self.sessao:
             return
+        mantidas = 0
         for v in self.sessao.voltas:
-            if not v.parcial:
-                v.incluida = valor
+            if v.parcial:
+                continue
+            if valor and any(f in ses.FLAGS_TIRAM for f in v.flags):
+                # volta o padrão: fora, mesmo que tenha sido reincluída antes
+                v.incluida = False
+                mantidas += 1
+                continue
+            v.incluida = valor
+        if mantidas:
+            self.lbl_sessao.configure(
+                text="%d volta(s) com marcação de problema continuam fora — "
+                     "duplo clique numa delas para incluir." % mantidas)
         self._salvar_inclusao()
         self._atualizar_lista_voltas()
         self._atualizar_paineis()
