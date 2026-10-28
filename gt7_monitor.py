@@ -127,20 +127,34 @@ def format_value(field: proto.Field, value: Any) -> str:
 # widgets auxiliares
 # --------------------------------------------------------------------------
 class Bar(tk.Canvas):
-    """Barra horizontal simples desenhada em canvas."""
+    """Barra horizontal simples desenhada em canvas.
+
+    A barra é esticada para ocupar o cartão (`pack(fill="x")`), então o
+    desenho usa a largura REAL, atualizada a cada mudança de tamanho. Com a
+    largura pedida na criação (380 px), 100% de acelerador enchia só 380 de
+    571 px na janela padrão — e perto da metade com ela maximizada.
+    """
 
     def __init__(self, master, width=240, height=18, color=GREEN, maximum=100.0):
         super().__init__(master, width=width, height=height, bg=PANEL2,
                          highlightthickness=0, bd=0)
         self._cw, self._ch = width, height
         self._max = maximum
+        self._frac = 0.0
         self._color = color
         self._rect = self.create_rectangle(0, 0, 0, height, fill=color, width=0)
         self._text = self.create_text(width - 6, height // 2, anchor="e",
                                       fill=FG, font=("Consolas", 9), text="")
+        self.bind("<Configure>", self._redimensionar)
+
+    def _redimensionar(self, ev) -> None:
+        self._cw, self._ch = ev.width, ev.height
+        self.coords(self._text, self._cw - 6, self._ch // 2)
+        self.coords(self._rect, 0, 0, self._cw * self._frac, self._ch)
 
     def set(self, value: float, text: Optional[str] = None, color: Optional[str] = None):
         frac = 0.0 if self._max <= 0 else max(0.0, min(1.0, value / self._max))
+        self._frac = frac
         self.coords(self._rect, 0, 0, self._cw * frac, self._ch)
         if color and color != self._color:
             self._color = color
@@ -149,18 +163,27 @@ class Bar(tk.Canvas):
 
 
 class RpmBar(tk.Canvas):
-    """Barra de RPM com zona de alerta e limitador."""
+    """Barra de RPM com zona de alerta e limitador. Como a `Bar`, desenha
+    com a largura real (era 520 px fixos numa barra de 641)."""
 
     def __init__(self, master, width=520, height=28):
         super().__init__(master, width=width, height=height, bg=PANEL2,
                          highlightthickness=0, bd=0)
         self._cw, self._ch = width, height
+        self._ultimo = (0.0, 0, 0)
         self._zone = self.create_rectangle(0, 0, 0, height, fill="#3a2a2a", width=0)
         self._bar = self.create_rectangle(0, 0, 0, height, fill=GREEN, width=0)
         self._text = self.create_text(width // 2, height // 2, fill=FG,
                                       font=("Consolas", 11, "bold"), text="0 rpm")
+        self.bind("<Configure>", self._redimensionar)
+
+    def _redimensionar(self, ev) -> None:
+        self._cw, self._ch = ev.width, ev.height
+        self.coords(self._text, self._cw // 2, self._ch // 2)
+        self.set(*self._ultimo)
 
     def set(self, rpm: float, alert_min: int, alert_max: int):
+        self._ultimo = (rpm, alert_min, alert_max)
         top = max(float(alert_max or 0), rpm, 1000.0) * 1.05
         if alert_min:
             x0 = self._cw * alert_min / top

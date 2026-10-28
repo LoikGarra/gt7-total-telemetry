@@ -29,7 +29,7 @@ O resto testa-se com o simulador no lugar do console:
 
 ```
 python gt7_simulator.py --pista "Suzuka"          # terminal 1
-python gt7_monitor.py --ip 127.0.0.1 --connect    # terminal 2
+python gt7_monitor.py --ip 127.0.0.1 --connect    # terminal 2 (o usuário abre pelo gt7_monitor.pyw, sem console)
 python gt7_console.py 127.0.0.1 --dump            # alternativa sem interface
 python gt7_relatorio.py <sessao.db> --saida x.html
 ```

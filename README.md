@@ -164,6 +164,13 @@ PS5 e PC precisam estar na mesma rede.
 python gt7_monitor.py --ip 192.168.0.10
 ```
 
+Para abrir **sem a janela preta do console**, dê duplo clique em
+`gt7_monitor.pyw` (ou no atalho "Telemetria GT7" da Área de Trabalho, que
+aponta para ele). É o mesmo programa, iniciado pelo `pythonw`; o registro
+continua em `logs/`. Se ele não abrir, o erro aparece numa caixa de mensagem
+e fica em `logs/abertura.log`. Abrir o `gt7_monitor.py` com duplo clique
+continua funcionando, com o console.
+
 Clique em **Conectar**. A telemetria só é transmitida quando o jogo está em
 uma sessão de pista (corrida, treino livre, time trial) — no menu não vem nada.
 
@@ -519,6 +526,7 @@ logs/                 registro de execução (criado sozinho, rotativo)
 CHANGELOG.md          registro de desenvolvimento: decisões, bugs e medições
 devlog.md             o mesmo registro em forma de diário, mais solto
 gt7_monitor.py        interface gráfica (tkinter)
+gt7_monitor.pyw       o mesmo, sem a janela do console (duplo clique)
 gt7_relatorio.py      gera relatório de uma sessão pelo terminal
 gt7_console.py        captura no terminal + CSV
 gt7_desconhecidos.py  analisa os campos ainda não identificados do protocolo

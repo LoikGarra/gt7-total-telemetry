@@ -10,6 +10,28 @@ mudança.
 
 ---
 
+## 28/10/2026 — Barras do Painel; abrir sem o console
+
+**Acelerador, freio e embreagem enchiam só parte da barra em 100%.** A
+`Bar` desenhava com a largura pedida na criação (380 px), mas o `pack`
+estica a barra até a borda do cartão: na janela padrão, 100% pintava 380
+de 571 px (67%); maximizada, perto da metade. A barra de RPM tinha o mesmo
+defeito (520 px fixos numa barra de 641, texto fora do centro). As duas
+passam a desenhar com a largura real, atualizada no `<Configure>` — e
+redesenham na hora quando a janela muda de tamanho. Medido depois: 100% =
+571/571 px; 50% = 285; com a janela a 1600 px, 823/823.
+
+**Abrir sem a janela preta.** O Windows abre `.py` pelo `py.exe`, que cria
+um console. `gt7_monitor.pyw` (novo) chama o mesmo `main()` pelo `pyw.exe`,
+sem console; o programa já não escrevia no terminal sem `--verboso`. Sem
+console, erro antes da janela abrir sumiria: vai para uma caixa de mensagem
+e para `logs/abertura.log`. Atalho "Telemetria GT7" criado na Área de
+Trabalho (`pyw.exe "...\gt7_monitor.pyw"`). Testado como o duplo clique
+faria, pelo `.pyw` e pelo atalho: processo `pythonw`, nenhum console ligado
+a ele, fechamento pelo X registrado no log.
+
+---
+
 ## 28/10/2026 — CSV de uma sessão ou de uma volta
 
 Pedido: manter o "Gravar CSV" da barra como está (grava todo pacote que
