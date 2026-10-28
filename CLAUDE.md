@@ -77,9 +77,12 @@ Para investigar: `GT7_LOG=DEBUG`; o log fica em `logs/`.
   pneu, tempos extras) e o treino entra de várias sessões. Ele raciocina com
   um stint por pneu, pneu e combustível juntos — separar os dois é sugestão,
   não requisito.
+- Mapa da pista (`gt7/mapa.py`): acumula todas as sessões de cada pista em
+  `dados/mapas/` (fora do git). O resumo de cada sessão não depende das
+  outras; mudou o que entra nele, suba `mapa.VERSAO` (refaz ao abrir a
+  sessão; "Recalcular" na janela "Mapa da pista..." refaz todas). Levantamento
+  importado é "fim do asfalto" (tipo `asfalto`), não borda.
 - Pendências: validar a estratégia fora da amostra (treino num dia, corrida
   noutro — a corrida de 26/10 bateu em 0,16%, mas com o modelo dela mesma);
   medir a parada pela telemetria e sugerir na aba Estratégia; volta fantasma
-  ao vivo;
-  exportar para MoTeC i2; acumular sessões da mesma pista para os limites do
-  asfalto.
+  ao vivo; exportar para MoTeC i2.

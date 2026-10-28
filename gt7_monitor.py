@@ -36,9 +36,11 @@ from gt7 import analysis as an
 from gt7 import cars
 from gt7 import limites
 from gt7 import log
+from gt7 import mapa
 from gt7 import protocol as proto
 from gt7 import report as rep
 from gt7 import session as ses
+from gt7 import tkcharts as tc
 from gt7 import tracks
 from gt7 import ui_report
 from gt7.client import GT7Client
@@ -516,6 +518,8 @@ class App(tk.Tk):
                    command=self._exportar_sessao).pack(side="left", padx=6)
         ttk.Button(botoes, text="Relatório em HTML",
                    command=self._gerar_relatorio).pack(side="left")
+        ttk.Button(botoes, text="Mapa da pista...",
+                   command=self._abrir_mapa).pack(side="left", padx=(6, 0))
         ttk.Button(botoes, text="Limites da comunidade",
                    command=self._importar_limites).pack(side="left", padx=6)
         ttk.Button(botoes, text="Excluir todas",
@@ -593,8 +597,8 @@ class App(tk.Tk):
                             v.flags.append("mapeamento")
                         v.incluida = False
                 caminho = ses.salvar(self.sessao)
-                self._aprender_limites(self.sessao,
-                                       avisar=getattr(self, "_mapeando", False))
+                self._aprender_pista(self.sessao,
+                                    avisar=getattr(self, "_mapeando", False))
                 self.lbl_sessao.configure(
                     text="Sessão encerrada · %d voltas · salva em %s"
                          % (len(self.sessao.voltas), os.path.basename(caminho)))
@@ -632,30 +636,57 @@ class App(tk.Tk):
         self.btn_sessao.configure(text="Encerrar sessão")
         self.tree_voltas.delete(*self.tree_voltas.get_children())
 
-    def _aprender_limites(self, sessao, avisar: bool = False) -> None:
-        """Soma as bordas que os pneus cruzaram aos limites da pista.
+    def _aprender_pista(self, sessao, avisar: bool = False) -> None:
+        """Soma a sessão ao mapa acumulado da pista, em segundo plano.
 
-        Toda sessão contribui, não só as de mapeamento: qualquer pneu na
-        zebra é um ponto medido. Abrir de novo a mesma sessão não duplica.
+        Toda sessão contribui, não só as de mapeamento: a faixa que as
+        voltas usaram e as bordas que os pneus cruzaram (ver `gt7/mapa.py`).
+        Abrir de novo a mesma sessão não refaz nada. Na primeira vez de uma
+        pista, junta também as outras sessões gravadas dela.
         """
         pista = (sessao.pista or sessao.pista_auto or "").strip()
         if not pista:
             if avisar:
                 messagebox.showwarning(
-                    "Mapear limites", "Informe a pista da sessão: os limites "
-                    "são guardados por pista.")
+                    "Mapear limites", "Informe a pista da sessão: o mapa é "
+                    "guardado por pista.")
             return
-        try:
-            novos = limites.aprender(pista, sessao)
-        except Exception:
-            _reg.exception("falha ao aprender os limites de %s", pista)
-            return
+        primeira = not mapa.existe(pista)
+
+        def progresso(i, total, nome):
+            self.after(0, lambda: self.lbl_status.configure(
+                text="Montando o mapa de %s com as sessões gravadas (%d de %d)..."
+                     % (pista, i + 1, total)))
+
+        def trabalho():
+            try:
+                if primeira:
+                    mapa.varrer(pista, progresso=progresso)
+                # a sessão aberta pode não estar na pasta, ou ter marcação nova
+                m = mapa.contribuir(pista, sessao)
+            except Exception:
+                _reg.exception("falha ao somar a sessão ao mapa de %s", pista)
+                m = {}
+            self.after(0, lambda: self._mapa_atualizado(pista, m, avisar))
+
+        threading.Thread(target=trabalho, daemon=True).start()
+
+    def _mapa_atualizado(self, pista: str, m: dict, avisar: bool) -> None:
+        if m.get("referencia"):
+            e = m["estat"]
+            self.lbl_status.configure(
+                text="Mapa de %s: %d sessão(ões), borda medida ou importada em "
+                     "%.0f%% / %.0f%% da volta (esq/dir)"
+                     % (pista, len(m["sessoes"]),
+                        100 * (e["medida_esq"] + e.get("importada_esq", 0)),
+                        100 * (e["medida_dir"] + e.get("importada_dir", 0))))
+        self._atualizar_paineis()
         if avisar:
-            corr = ui_report.corredor_da_sessao(sessao)
+            corr = mapa.corredor(pista)
             messagebox.showinfo(
-                "Limites de %s" % pista,
-                "%d ponto(s) de borda novos.\n\n%s"
-                % (novos, limites.resumo(corr) if corr else ""))
+                "Mapa de %s" % pista,
+                mapa.resumo_texto(corr) if corr else
+                "A sessão não teve volta inteira para entrar no mapa.")
 
     def _importar_limites(self) -> None:
         """Baixa as bordas da pista levantadas pela comunidade (CC0).
@@ -674,6 +705,8 @@ class App(tk.Tk):
         def trabalho():
             try:
                 r = limites.importar_comunidade(pista)
+                if r.get("novos"):
+                    mapa.remontar(pista)      # entra onde não há medida própria
             except Exception as exc:
                 _reg.exception("falha ao importar os limites de %s", pista)
                 r = {"erro": "%s: %s" % (type(exc).__name__, exc)}
@@ -702,6 +735,133 @@ class App(tk.Tk):
             % (r["nome"], r["importados"], r["novos"], r["voltas"],
                r["atualizado"][:10]))
         self._atualizar_paineis()
+
+    def _abrir_mapa(self):
+        """O mapa acumulado da pista: quanto é medido, que sessões entraram
+        e quais ficaram de fora (e por quê)."""
+        pista = ((self.sessao.pista or self.sessao.pista_auto)
+                 if self.sessao else self.var_pista.get()).strip()
+        if not pista:
+            messagebox.showinfo("Mapa da pista",
+                                "Informe a pista ou abra uma sessão primeiro.")
+            return
+        jan = tk.Toplevel(self)
+        jan.title("Mapa da pista — %s" % pista)
+        jan.configure(bg=BG)
+        jan.geometry("980x780")
+        ttk.Label(jan, text=pista, font=("Segoe UI", 11, "bold")).pack(
+            anchor="w", padx=14, pady=(12, 2))
+        texto = ttk.Label(jan, foreground=MUTED, wraplength=940, justify="left")
+        texto.pack(anchor="w", padx=14, pady=(0, 8))
+        desenho = tc.MapaPista(jan, titulo="Voltas que passaram em cada ponto",
+                               altura=400, unidade=" voltas")
+        desenho.pack(fill="x", padx=14)
+        cols = ("data", "carro", "voltas", "situacao")
+        lista = ttk.Treeview(jan, columns=cols, show="headings", height=7)
+        for c, t, w in (("data", "Sessão", 150), ("carro", "Carro", 190),
+                        ("voltas", "Voltas: livres / restritas / fora", 210),
+                        ("situacao", "No mapa", 370)):
+            lista.heading(c, text=t)
+            lista.column(c, width=w, anchor="w")
+        lista.pack(fill="both", expand=True, padx=14, pady=(10, 6))
+        rodape = ttk.Frame(jan)
+        rodape.pack(fill="x", padx=14, pady=(0, 12))
+        aviso = ttk.Label(rodape, foreground=MUTED, text="")
+        aviso.pack(side="left")
+
+        def mostrar():
+            d = mapa.ler(pista)
+            m = d.get("mapa") or {}
+            corr = mapa.corredor(pista)
+            if corr:
+                desenho.plotar(corr["referencia"], m["voltas_por_ponto"],
+                               tc.RAMPA_SEQ, corr)
+                texto.configure(
+                    text=mapa.resumo_texto(corr) + " Traço claro na borda: "
+                         "medida pelos pneus ou por levantamento importado; "
+                         "sem traço, estimada.")
+            else:
+                desenho.delete("all")
+                texto.configure(
+                    text="Ainda não há mapa de %s. Ele se forma sozinho com as "
+                         "sessões gravadas desta pista; \"Recalcular\" junta as "
+                         "que já estão na pasta sessoes/." % pista)
+            lista.delete(*lista.get_children())
+            usadas = set(m.get("sessoes", []))
+            divergentes = m.get("divergentes", {})
+            for chave, r in sorted(d["sessoes"].items(), reverse=True):
+                v = r["voltas"]
+                if chave == m.get("referencia_de"):
+                    sit = "usada — dela vem a linha de referência"
+                elif chave in usadas:
+                    sit = "usada"
+                elif chave in divergentes:
+                    sit = "fora: " + divergentes[chave]
+                elif not r.get("linha"):
+                    sit = "fora: nenhuma volta inteira sem box"
+                else:
+                    sit = "fora"
+                lista.insert("", "end", iid=chave, values=(
+                    chave[:16].replace("T", " "), r.get("carro") or "?",
+                    "%d / %d / %d" % (v["livres"], v["restritas"],
+                                      len(v["descartadas"])), sit))
+
+        def recalcular():
+            aviso.configure(text="Juntando as sessões gravadas de %s..." % pista)
+
+            def progresso(i, total, nome):
+                self.after(0, lambda: aviso.configure(
+                    text="Sessão %d de %d: %s" % (i + 1, total, nome)))
+
+            def trabalho():
+                erro = ""
+                try:
+                    mapa.varrer(pista, progresso=progresso)
+                    if self.sessao and (self.sessao.pista or self.sessao.pista_auto
+                                        or "").strip() == pista:
+                        mapa.contribuir(pista, self.sessao)
+                except Exception as exc:
+                    _reg.exception("falha ao recalcular o mapa de %s", pista)
+                    erro = "%s: %s" % (type(exc).__name__, exc)
+                self.after(0, lambda: pronto(erro))
+
+            def pronto(erro):
+                self._atualizar_paineis()
+                if not jan.winfo_exists():
+                    return
+                aviso.configure(text=("Não consegui recalcular: " + erro)
+                                if erro else "Mapa recalculado.")
+                mostrar()
+
+            threading.Thread(target=trabalho, daemon=True).start()
+
+        def tirar():
+            sel = lista.selection()
+            if not sel:
+                aviso.configure(text="Escolha uma sessão na lista.")
+                return
+            if not messagebox.askyesno(
+                    "Mapa da pista",
+                    "Tirar a sessão de %s do mapa?\n\nO arquivo da sessão não é "
+                    "apagado; \"Recalcular\" a traz de volta se ela ainda estiver "
+                    "na pasta sessoes/." % sel[0][:16].replace("T", " "),
+                    parent=jan):
+                return
+            try:
+                mapa.remover_sessao(pista, sel[0])
+            except Exception:
+                _reg.exception("falha ao tirar %s do mapa de %s", sel[0], pista)
+                aviso.configure(text="Não consegui tirar a sessão (veja o log).")
+                return
+            mostrar()
+            self._atualizar_paineis()
+
+        ttk.Button(rodape, text="Fechar", command=jan.destroy).pack(side="right")
+        ttk.Button(rodape, text="Tirar sessão do mapa",
+                   command=tirar).pack(side="right", padx=6)
+        ttk.Button(rodape, text="Recalcular com todas as sessões",
+                   command=recalcular).pack(side="right")
+        mostrar()
 
     def _atualizar_lista_voltas(self):
         self.tree_voltas.delete(*self.tree_voltas.get_children())
@@ -877,7 +1037,7 @@ class App(tk.Tk):
         try:
             caminho = ses.importar(origem)
             self.sessao = ses.carregar(caminho)
-            self._aprender_limites(self.sessao)
+            self._aprender_pista(self.sessao)
         except (OSError, ValueError) as exc:
             messagebox.showerror("Importar", str(exc))
             return
@@ -1197,7 +1357,7 @@ class App(tk.Tk):
             if not sel:
                 return
             self.sessao = ses.carregar(sessoes[sel[0]]["caminho"])
-            self._aprender_limites(self.sessao)
+            self._aprender_pista(self.sessao)
             self.var_pista.set(self.sessao.pista)
             self.var_notas.set(self.sessao.notas)
             self.lbl_sessao.configure(

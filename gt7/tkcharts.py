@@ -272,6 +272,21 @@ class MapaPista(Base):
                 poly += [p[0], p[1]]
             if len(poly) >= 6:
                 self.create_polygon(*poly, fill="#2a3240", outline="#39424f")
+            # Borda medida (pelos pneus ou por levantamento importado) num
+            # traço claro; a estimada fica só como contorno do asfalto.
+            fontes = self.corredor.get("fontes") or {}
+            for chave, pts in (("borda_esq", esq), ("borda_dir", dire)):
+                f = fontes.get(chave) or ""
+                trecho: List[float] = []
+                for i, p in enumerate(pts):
+                    if i < len(f) and f[i] in "MLCI":
+                        trecho += [p[0], p[1]]
+                        continue
+                    if len(trecho) >= 4:
+                        self.create_line(*trecho, fill=TINTA2, width=1.5)
+                    trecho = []
+                if len(trecho) >= 4:
+                    self.create_line(*trecho, fill=TINTA2, width=1.5)
 
         v0, v1 = self.faixa or (min(self.valores), max(self.valores))
         if v1 <= v0:

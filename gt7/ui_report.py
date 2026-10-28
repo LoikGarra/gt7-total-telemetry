@@ -18,6 +18,7 @@ from . import analysis as an
 from . import estrategia as est
 from . import limites
 from . import log
+from . import mapa
 from . import tkcharts as tc
 from . import tracks
 from .session import Session
@@ -266,7 +267,11 @@ class PainelSessao(Rolavel):
         # ---- traçado ----
         self.titulo("Traçado")
         largura_txt = ""
-        if corr:
+        if corr and corr.get("mapa"):
+            largura_txt = (" Largura média de %s m. %s"
+                           % (tc.num(corr["largura_media"], 1),
+                              mapa.resumo_texto(corr)))
+        elif corr:
             largura_txt = (" Faixa com %d voltas, largura média de %s m."
                            % (corr["voltas_usadas"],
                               tc.num(corr["largura_media"], 1)))
@@ -1053,7 +1058,21 @@ class PainelComparar(ttk.Frame):
 
 
 def _corredor_da_sessao(sessao: Session, n: int = 260) -> Optional[Dict[str, Any]]:
-    """Estima os limites do asfalto a partir de todas as voltas incluídas."""
+    """Os limites da pista para o desenho.
+
+    O mapa acumulado da pista (todas as sessões dela, ver `mapa`) quando
+    existe e as voltas desta sessão passam por ele; senão, a estimativa só
+    com esta sessão: o envelope das voltas incluídas e as bordas medidas.
+    """
+    pista = (sessao.pista or sessao.pista_auto or "").strip()
+    if pista:
+        try:
+            corr = mapa.corredor(pista, conferir=sessao)
+        except Exception:
+            _reg.exception("falha ao ler o mapa acumulado de %s", pista)
+            corr = None
+        if corr:
+            return corr
     voltas = sessao.voltas_incluidas
     if len(voltas) < 1:
         return None

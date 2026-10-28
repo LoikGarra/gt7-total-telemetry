@@ -54,9 +54,11 @@ TIPOS = {
     "linha": "asfalto | zebra",
     "zebra": "zebra | fora (borda externa da zebra)",
     "borda": "asfalto | fora (sem zebra)",
+    "asfalto": "fim do asfalto (levantamento importado)",
 }
-# o que conta como limite externo da faixa utilizável
-EXTERNOS = ("zebra", "borda")
+# o que conta como limite externo da faixa utilizável (no mapa de uma sessão
+# só; o mapa acumulado trata "asfalto" à parte — ver `mapa.montar`)
+EXTERNOS = ("zebra", "borda", "asfalto")
 
 GRADE_M = 0.25          # dois pontos na mesma célula são o mesmo ponto
 
@@ -85,12 +87,15 @@ def tipo_da_troca(antes: str, depois: str) -> Optional[str]:
 
 
 def eventos(volta: Lap, passo_rumo: int = 3,
-            vel_min_kmh: float = 8.0) -> List[Dict[str, Any]]:
+            vel_min_kmh: float = 8.0,
+            validas: Optional[Sequence[bool]] = None) -> List[Dict[str, Any]]:
     """Pontos de borda de uma volta: onde cada pneu trocou de piso.
 
     O ponto fica no meio entre a amostra de antes e a de depois da troca, na
     posição daquele pneu (centro do carro + bitola para o lado + entre-eixos
-    para frente ou para trás, no rumo do carro).
+    para frente ou para trás, no rumo do carro). Com `validas` (uma por
+    amostra), só conta a troca entre duas amostras válidas — o mapa
+    acumulado deixa de fora o trecho do pit lane.
     """
     a = volta.amostras
     n = len(a)
@@ -104,6 +109,8 @@ def eventos(volta: Lap, passo_rumo: int = 3,
         if s0 == s1 or len(s0) != 4 or len(s1) != 4:
             continue
         if a[i][i_v] < vel_min_kmh:
+            continue
+        if validas is not None and not (validas[i - 1] and validas[i]):
             continue
         j0, j1 = max(0, i - passo_rumo), min(n - 1, i + passo_rumo)
         dx = a[j1][i_x] - a[j0][i_x]
@@ -293,10 +300,13 @@ def _tipo_pelos_votos(votos: Dict[str, Any], kind: str = "") -> str:
 
 
 def pontos_do_levantamento(bundle: Dict[str, Any]) -> List[List[Any]]:
-    """Bordas do arquivo deles no formato daqui: [x, z, lado, "borda"].
+    """Bordas do arquivo deles no formato daqui: [x, z, lado, "asfalto"].
 
-    Entram como "borda" (o limite em si): bateram com as nossas linhas de
-    zebra e bordas de asfalto, não com a borda de fora da zebra.
+    Marcam onde o asfalto acaba: bateram com as nossas linhas de zebra e
+    bordas de asfalto (0,46 e 0,43 m), não com a borda de fora da zebra
+    (1,00 m). Até 27/10/2026 entravam como "borda" — o mesmo nome da troca
+    asfalto | grama medida aqui — e não havia como separar as duas no mapa
+    acumulado, que usa o importado só onde não há medida própria.
     """
     saida = []
     for e in bundle.get("edges", []):
@@ -305,7 +315,7 @@ def pontos_do_levantamento(bundle: Dict[str, Any]) -> List[List[Any]]:
         if tipo not in _IMPORTADOS or lado is None:
             continue
         try:
-            saida.append([float(e["x"]), float(e["z"]), lado, "borda"])
+            saida.append([float(e["x"]), float(e["z"]), lado, "asfalto"])
         except (KeyError, TypeError, ValueError):
             continue
     return saida

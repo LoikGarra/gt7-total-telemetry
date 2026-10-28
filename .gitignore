@@ -3,3 +3,4 @@ sessoes/
 logs/
 __pycache__/
 *.pyc
+dados/mapas/

@@ -219,7 +219,7 @@ class Comunidade(unittest.TestCase):
         pts = limites.pontos_do_levantamento(self.BUNDLE)
         self.assertEqual([p[:3] for p in pts],
                          [[1.0, 2.0, "esq"], [3.0, 4.0, "dir"], [11.0, 12.0, "dir"]])
-        self.assertTrue(all(p[3] == "borda" for p in pts))
+        self.assertTrue(all(p[3] == "asfalto" for p in pts))
 
     def test_importa_uma_vez_e_guarda_a_fonte(self):
         pista = "Autopolis International Racing Course"

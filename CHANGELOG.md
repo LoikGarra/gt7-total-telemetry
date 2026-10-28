@@ -10,6 +10,92 @@ mudança.
 
 ---
 
+## 27/10/2026 — Mapa acumulado da pista
+
+Pedido: juntar as coordenadas de todas as sessões de uma pista, descartar o
+que diverge, completar o que falta numa com o que as outras têm, e somar o
+"Mapear limites" — para o mapa ir ficando mais preciso a cada sessão. Antes,
+só as bordas medidas se acumulavam (e sem filtro nenhum); a linha de
+referência e a faixa usada vinham da sessão aberta.
+
+**`gt7/mapa.py` (novo).** Um arquivo por pista em `dados/mapas/` (fora do
+git: é derivado das sessões).
+
+- **Resumo de cada sessão, independente das outras**: a linha dela (a volta
+  livre mais típica, reamostrada a cada 2 m pelo comprimento do traçado, não
+  pelo `dist_m`), e em cada ponto da linha a faixa confirmada pelos pneus
+  (pneu com T ou C), onde um pneu esteve fora, quantas voltas passaram, e as
+  bordas cruzadas nas amostras aceitas. Como não depende de referência
+  nenhuma, a referência pode mudar quando chega sessão melhor sem perder
+  nada, e sessão apagada da pasta continua contribuindo. ~150 KB por sessão.
+- **Voltas livres e restritas** (`classificar`): livre = inteira, sem box,
+  comprimento a até 3% do típico; a de mapeamento é livre mesmo devagar (a
+  detecção de box a tiraria pelo trecho lento). Restrita só entra onde o
+  centro do carro está dentro da faixa das livres ± 1 m. Na corrida de 26/10,
+  a volta da parada passa 21 m ao lado da pista (pit lane) — fora; o resto
+  dela entra.
+- **Projeção** (`Linha`, `projetar`): ponto mais perto seguindo o avanço da
+  volta (subida de encosta a partir do ponto anterior), busca global numa
+  grade de 25 m só para recomeçar — dois trechos lado a lado não confundem.
+- **Montagem** (`montar`): referência = a linha que mais concorda com as
+  outras (medoide; sessão de mapeamento só se não houver outra). Sessão
+  recusada se mais de 5% da linha fica a mais de 15 m da referência (outra
+  pista, outra variante), se anda no sentido contrário, ou se cai fora do
+  traçado de referência da pista (os 85 do gt-telemetry). Bordas filtradas
+  por mediana e MAD em trechos de 10 m.
+- **Borda final**, por ponto: medida → linha da zebra + zebra → interpolada
+  (até 10 m sempre; até 60 m só com os pneus perto da borda) → importada →
+  estimada logo além do pneu mais de fora, sem passar de onde um pneu esteve
+  fora.
+
+Integração: o monitor soma a sessão ao mapa ao encerrar, abrir ou importar
+(em segundo plano; na primeira vez da pista, varre `sessoes/` inteira); a
+importação da comunidade remonta o mapa; janela **"Mapa da pista..."** na
+aba Sessão (mapa, resumo, sessões usadas/recusadas e por quê, recalcular,
+tirar sessão). Aba Relatório, aba Voltas e relatório HTML desenham o mapa
+acumulado quando a sessão passa por ele (senão, a estimativa antiga), com a
+borda medida num traço claro. O monitor deixou de chamar `limites.aprender`:
+as bordas de cada sessão, já filtradas, ficam no resumo dela.
+
+Decisões que os dados forçaram (cópias das sessões reais):
+
+| O que parecia certo | O que os dados mostraram | Ficou |
+|---|---|---|
+| ponto de borda do lado oposto da referência é lixo | 10% das bordas de Road Atlanta caíam ali: no ápice, a volta de referência passa com as rodas na zebra | aceito até 3 m do lado errado |
+| interpolar a borda entre duas medidas até 60 m | entre os ápices de um S a referência (uma linha de corrida) atravessa a pista, e a borda interpolada cortava o asfalto: 4 m de pista nas curvas 3-5 | só onde os pneus seguiram perto da borda |
+| alargar o trecho estimado até a largura medida nos dois lados | onde os dois lados são medidos é nos ápices e na chicane 10a/10b, que a seção perpendicular corta estreita: 5,9 m de mediana | estimativa não inventa asfalto |
+| borda importada = borda | o levantamento marca o fim do asfalto, 1,13 m antes da nossa borda de fora da zebra; brigavam, e 364 posições de pneu eram descartadas à toa | tipo `asfalto`; só onde não há medida própria |
+| toda linha asfalto/zebra é borda | Autopolis: pneu direito cruzando T/C a −0,5 m com outras voltas no asfalto a +2,8 m (pintura ou zebra no meio da pista) | ignorada quando há pneu na pista além dela |
+| sessão do outro lado do mundo: "sentido contrário" | sem ponto em comum, o avanço dá zero | "fora do traçado" é conferido antes |
+| medoide pelo quanto as linhas se afastam | a volta no sentido contrário, no mesmo lugar, se afasta pouco e podia virar a referência | discordar no sentido também custa |
+
+Números (cópias, 27/10/2026):
+
+| | Road Atlanta (2 sessões, 42 voltas) | Autopolis (3 sessões, 64 voltas + comunidade) |
+|---|---|---|
+| varrer + montar | 4,7 s | 8,8 s |
+| borda medida pelos pneus (esq/dir) | 13% / 8% | 10% / 12% |
+| importada / interpolada | — / 5% | 82-86% / 3-5% |
+| largura mediana | 7,7 m (faixa usada) | 12,5 m (levantamento sozinho: 12,4 m) |
+| zebra medida | 0,99 m | 1,12 m |
+| voltas recusadas | 3 (pedaços parados no box) | 9 (pedaços no box) |
+
+A sessão de Autopolis duplicada (`_1.db`, mesma data de criação) conta uma
+vez; a de 173907 (30 m gravados) fica de fora por não ter volta inteira.
+Aba Relatório: 1,7 s com ou sem mapa; o corredor sai do mapa em 10 ms
+(a estimativa antiga levava 67 ms).
+
+`limites`: `eventos(validas=...)` para contar só as trocas entre amostras
+aceitas; o levantamento importado passa a entrar com o tipo `asfalto` (no
+mapa de uma sessão só, continua valendo como borda, como antes).
+
+Testes: `tests/test_mapa.py` (13), com uma pista circular sintética de zebra
+e pit lane — o piso de cada pneu sai da posição dele com o rumo do carro,
+como o programa calcula; com a aproximação "pneu a ±0,8 m do centro" a borda
+saía 0,4 m errada na zigue-zague. 126 no total, em 3.14 e 3.13.
+
+---
+
 ## 27/10/2026 — Corrida real de Road Atlanta: box, marcações e validação
 
 Sessão de 26/10/2026: Nissan GT-R Gr.4, corrida de 27 voltas com uma parada

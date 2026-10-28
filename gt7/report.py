@@ -8,7 +8,11 @@ import os
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from . import analysis as an
+from . import log
+from . import mapa
 from .session import Session
+
+_reg = log.obter("relatorio")
 
 # --- paleta (dark, validada contra a superfície #1b2029) -------------------
 SUP = "#1b2029"          # superfície dos cartões/gráficos
@@ -182,8 +186,13 @@ def grafico_mapa(titulo: str, subtitulo: str,
                  fundo: Optional[List[Sequence[Tuple[float, float]]]] = None,
                  marcas_fora: Optional[Sequence[Tuple[float, float]]] = None,
                  largura: int = 460, altura: int = 380,
-                 faixa: Optional[Tuple[float, float]] = None) -> str:
-    """Mapa do circuito com a linha colorida por um canal."""
+                 faixa: Optional[Tuple[float, float]] = None,
+                 corredor: Optional[Dict[str, Any]] = None) -> str:
+    """Mapa do circuito com a linha colorida por um canal.
+
+    `corredor`: o mapa acumulado da pista (`mapa.corredor`), desenhado por
+    baixo — asfalto, e a borda medida num traço claro.
+    """
     if len(pontos) < 3:
         return ""
     xs = [p[0] for p in pontos]
@@ -192,6 +201,10 @@ def grafico_mapa(titulo: str, subtitulo: str,
         for tr in fundo:
             xs += [p[0] for p in tr]
             zs += [p[1] for p in tr]
+    if corredor:
+        for chave in ("borda_esq", "borda_dir"):
+            xs += [p[0] for p in corredor[chave]]
+            zs += [p[1] for p in corredor[chave]]
     x0, x1, z0, z1 = min(xs), max(xs), min(zs), max(zs)
     m = 26
     esc_x = (largura - 2 * m) / max(1e-6, x1 - x0)
@@ -207,6 +220,29 @@ def grafico_mapa(titulo: str, subtitulo: str,
 
     p = ['<svg viewBox="0 0 %d %d" class="mapa-svg" role="img" aria-label="%s">'
          % (largura, altura, esc(titulo))]
+    if corredor:
+        contorno = ([T(q) for q in corredor["borda_esq"]]
+                    + [T(q) for q in reversed(corredor["borda_dir"])])
+        p.append('<polygon points="%s" fill="#222934" stroke="%s" '
+                 'stroke-width="0.6"/>'
+                 % (" ".join("%.1f,%.1f" % q for q in contorno), EIXO))
+        fontes = corredor.get("fontes") or {}
+        for chave in ("borda_esq", "borda_dir"):
+            f = fontes.get(chave) or ""
+            trecho: List[Tuple[float, float]] = []
+            for i, q in enumerate(corredor[chave]):
+                if i < len(f) and f[i] in "MLCI":
+                    trecho.append(T(q))
+                    continue
+                if len(trecho) >= 2:
+                    p.append('<polyline points="%s" fill="none" stroke="%s" '
+                             'stroke-width="1"/>'
+                             % (" ".join("%.1f,%.1f" % t for t in trecho), TINTA2))
+                trecho = []
+            if len(trecho) >= 2:
+                p.append('<polyline points="%s" fill="none" stroke="%s" '
+                         'stroke-width="1"/>'
+                         % (" ".join("%.1f,%.1f" % t for t in trecho), TINTA2))
     if fundo:
         for tr in fundo:
             d = " ".join("%.1f,%.1f" % T(q) for q in tr)
@@ -493,16 +529,25 @@ def gerar(sessao: Session, caminho: Optional[str] = None) -> str:
     pontos = list(zip(ref["pos_x"], ref["pos_z"]))
     fora = [(ref["pos_x"][i], ref["pos_z"][i]) for i in range(len(dist))
             if ref["off_track"][i] > 0.5]
+    corr = None
+    pista = (sessao.pista or sessao.pista_auto or "").strip()
+    if pista:
+        try:
+            corr = mapa.corredor(pista, conferir=sessao)
+        except Exception:
+            _reg.exception("falha ao ler o mapa acumulado de %s", pista)
+    texto_mapa = " Por baixo: " + mapa.resumo_texto(corr) if corr else ""
     a('<div class="grid2">')
     a(grafico_mapa("Velocidade no traçado",
                    "Melhor volta (V%d). Em cinza, todas as voltas do relatório — "
-                   "a faixa mostra a largura de pista que você usou."
-                   % melhor.numero,
+                   "a faixa mostra a largura de pista que você usou.%s"
+                   % (melhor.numero, texto_mapa),
                    pontos, ref["speed_kmh"], RAMPA_SEQ, " km/h", 0,
-                   fundo=fundo, marcas_fora=fora))
+                   fundo=fundo, marcas_fora=fora, corredor=corr))
     a(grafico_mapa("Uso do acelerador",
                    "Escuro = sem acelerador, claro = pé no fundo.",
-                   pontos, ref["throttle"], RAMPA_SEQ, "%", 0, fundo=fundo))
+                   pontos, ref["throttle"], RAMPA_SEQ, "%", 0, fundo=fundo,
+                   corredor=corr))
     a("</div>")
     if fora:
         a('<p class="nota">Círculos vermelhos: pontos com 2 ou mais rodas fora do '

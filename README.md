@@ -182,7 +182,7 @@ python gt7_console.py 192.168.0.10 --csv sessao.csv # grava tudo em CSV
 | Aba | Para que serve |
 |---|---|
 | **Painel** | leitura ao vivo: velocidade, RPM com zona de alerta, marcha, pedais, corrida, motor, flags, pneus e nome do carro |
-| **Sessão** | abre e fecha sessões, escolhe quais voltas entram no relatório, importa e exporta |
+| **Sessão** | abre e fecha sessões, escolhe quais voltas entram no relatório, importa e exporta; "Mapa da pista..." mostra o mapa acumulado da pista |
 | **Relatório** | o relatório da sessão inteira, desenhado aqui dentro — sem abrir HTML |
 | **Voltas** | relatório de uma volta específica, escolhida num seletor |
 | **Comparar** | duas **voltas** sobrepostas — da mesma sessão ou de sessões diferentes — com delta acumulado e comentário opcional da IA |
@@ -368,10 +368,11 @@ como padrão, então ela é opt-in.
   consistência, velocidade máxima, distância, aceleração lateral máxima
 - **Volta a volta**: tempo, delta para a melhor, velocidades, % de acelerador
   cheio, % de freio, saídas de pista e temperatura média dos quatro pneus
-- **Traçado**: mapa do circuito montado a partir das suas próprias voltas,
-  colorido por velocidade e por acelerador. A faixa cinza é a largura de pista
-  que você usou; círculos vermelhos marcam onde 2+ rodas saíram do asfalto —
-  detectado pelo `surfaceType` do pacote C, não estimado
+- **Traçado**: a melhor volta colorida por velocidade e por acelerador, sobre
+  o **mapa acumulado da pista** (todas as suas sessões dela, ver "Limites da
+  pista no mapa"). A faixa cinza é a largura de pista que você usou; círculos
+  vermelhos marcam onde 2+ rodas saíram do asfalto — detectado pelo
+  `surfaceType` do pacote C, não estimado
 - **Térmica dos pneus** (abaixo)
 - **Melhor volta em detalhe**: velocidade, pedais e aceleração lateral
 - **Setores** e **curvas** detectadas por aceleração lateral sustentada
@@ -459,6 +460,8 @@ gt7/
                     diagrama G-G, balanço, uso do motor, micro-setores
   ai.py             comentário da IA sobre uma comparação de voltas (opcional)
   tracks.py         reconhecimento da pista e estimativa dos limites do asfalto
+  limites.py        bordas medidas pelos pneus; levantamentos importados
+  mapa.py           mapa acumulado da pista: todas as sessões, filtradas
   tkcharts.py       gráficos em Canvas do tkinter (linhas, mapa, barras)
   ui_report.py      painéis de relatório, voltas e comparação dentro do programa
   report.py         gera o relatório HTML (SVG inline, sem dependência externa)
@@ -469,7 +472,8 @@ dados/
   pistas_conhecidas.json   assinaturas das pistas que você já confirmou
   tracados_gt_telemetry.json   85 traçados de referência (gt-telemetry, MIT)
   LICENCA-gt-telemetry.txt     a licença desses traçados
-  limites_pistas.json   bordas medidas e importadas (criado sozinho)
+  limites_pistas.json   levantamentos importados (criado sozinho)
+  mapas/                mapa acumulado de cada pista (criado sozinho)
 helper/
   atualizar_carros.py   rebaixa as bases após um update do jogo
   atualizar_tracados.py rebaixa os traçados de referência
@@ -734,10 +738,69 @@ limite do jogo:
 | zebra ↔ grama | a borda de fora da zebra |
 | asfalto ↔ grama | a borda do asfalto, onde não há zebra |
 
-**Toda sessão contribui**: cada vez que um pneu pisa na zebra, é um ponto. Os
-pontos se acumulam por pista em `dados/limites_pistas.json` — as coordenadas
-do jogo são fixas para cada traçado, então sessões diferentes se somam
-(medido em Autopolis: duas sessões concordam em 0,3 m na mediana).
+### Mapa acumulado: todas as sessões da pista num mapa só
+
+Cada sessão vê um pedaço da pista — a faixa que as suas voltas usaram e as
+bordas onde os pneus passaram. O programa guarda, por pista, um mapa em
+`dados/mapas/`, que se atualiza sozinho cada vez que você encerra, abre ou
+importa uma sessão (em segundo plano). Na primeira vez de uma pista, ele
+junta também todas as sessões dela que já estão em `sessoes/`. As
+coordenadas do jogo são fixas para cada traçado, então sessões diferentes se
+somam: em Autopolis, duas sessões concordam em 0,3 m na mediana.
+
+De cada sessão entra:
+
+- das **voltas livres** (inteiras, sem box, comprimento normal): a linha e a
+  faixa de asfalto confirmada pelos pneus — pneu com letra T (asfalto) ou C
+  (zebra) está na pista; com outra letra, está fora, e a borda fica antes dele;
+- das **voltas restritas** (de saída, de box, parciais, de comprimento
+  estranho): só os trechos em que o carro está dentro da faixa das livres. O
+  pit lane fica de fora, o resto da volta entra;
+- as **bordas** que os pneus cruzaram, só nesses trechos aceitos.
+
+Volta de "Mapear limites" conta como livre mesmo devagar — é ela que vai
+rente às bordas.
+
+O que fica de fora, e por quê:
+
+| O quê | Exemplo | Como é pego |
+|---|---|---|
+| volta livre fora da linha | posição corrompida, outra variante | mais de 10% dos pontos a 25 m da linha da sessão: sai inteira |
+| trecho de pit lane | a volta da parada passa 21 m ao lado da pista (Road Atlanta, 26/10) | fora da faixa das voltas livres ± 1 m |
+| sessão de outra pista ou outro sentido | pista informada errada | comparada com as outras sessões e com o traçado de referência da pista (85 conhecidos) |
+| ponto de borda que destoa | pneu na pintura do pit lane | mediana e MAD em trechos de 10 m |
+| linha de zebra no meio do asfalto | outros pneus andaram na pista além dela | não vira borda |
+| a mesma sessão em dois arquivos | cópia, importação | conta uma vez (pela data de criação) |
+
+A borda final, ponto a ponto (a cada 2 m), na ordem:
+
+1. **medida** pelos seus pneus (borda de fora da zebra ou do asfalto);
+2. **linha da zebra** medida + a largura da zebra (medida na própria pista);
+3. **interpolada** entre medidas: sempre em buracos de até 10 m; até 60 m só
+   onde os pneus seguiram perto da borda (entre os ápices de um S, não);
+4. **levantamento importado** (ver abaixo), onde não há medida sua;
+5. **estimada**: logo além do pneu mais de fora de todas as voltas, sem
+   passar de onde um pneu já esteve fora. Não se inventa asfalto onde
+   ninguém passou — cada sessão nova alarga a faixa.
+
+No desenho, a borda medida ou importada tem um traço claro; a estimada é só
+o contorno do asfalto. O relatório diz quanto de cada lado é medido.
+
+Medido nas cópias das sessões reais (27/10/2026): Road Atlanta, 2 sessões e
+42 voltas, borda medida em 13% e 8% da volta (esquerda/direita) e
+interpolada em mais 5%; Autopolis, 3 sessões, 64 voltas e o levantamento da
+comunidade, 10-12% medidos pelos pneus, 82-86% importados, largura de
+12,5 m (o levantamento sozinho dava 12,4 m).
+
+**Janela "Mapa da pista..."** (aba Sessão): o mapa colorido por quantas
+voltas passaram em cada ponto, o resumo, e a lista de sessões — usada, de
+onde vem a linha de referência, ou fora e por quê. "Recalcular com todas as
+sessões" refaz tudo a partir de `sessoes/` (depois de corrigir a pista de
+uma sessão, por exemplo). "Tirar sessão do mapa" remove uma. Sessões que
+você apaga da pasta continuam no mapa: o que elas ensinaram não depende do
+arquivo.
+
+### Mapear limites
 
 Voltas de corrida tocam pouco a borda de fora, então existe o modo de
 captura **Mapear limites**:
@@ -747,25 +810,23 @@ captura **Mapear limites**:
    borda — a linha entre asfalto e zebra e a borda de fora da zebra. Uma volta
    assim, e outra com as rodas da **direita**.
 3. Encerre: o programa diz quanto de cada lado da volta ficou medido. As
-   voltas dessa sessão ficam fora dos relatórios e da estratégia.
+   voltas dessa sessão ficam fora dos relatórios e da estratégia, e entram no
+   mapa da pista.
 
-No mapa, onde há borda medida ela substitui a estimativa; onde só a linha da
-zebra foi medida, a borda fica uma largura de zebra além (0,7 m em Road
-Atlanta, 0,8 m em Autopolis, medidos). No resto continua a **estimativa**
-antiga, pelo envelope das suas voltas — que tende a ser estreita: dava 6,7 m
-em Road Atlanta. O relatório diz quanto de cada lado é medido.
+### Limites da comunidade
 
-**Limites da comunidade.** O botão na aba Sessão baixa as bordas da pista
+O botão na aba Sessão baixa as bordas da pista
 levantadas por outros pilotos no projeto
 [gt7-datalogger-track-data](https://github.com/jbhoorasingh/gt7-datalogger-track-data)
 (domínio público, CC0), quando houver: 27 traçados hoje — Autopolis, Suzuka,
 Spa, Monza, Fuji, Laguna Seca, Mount Panorama, Deep Forest, Trial Mountain e
-outros; Road Atlanta ainda não. Eles medem do mesmo jeito, dirigindo, e
-batem com o que os seus pneus medem: em Autopolis, 0,46 m na mediana, lados
-concordando em 98%. Com eles, Autopolis passa de 18-27% para **100%** da
-volta com borda medida, e a largura de 7,6 m (estimativa) para 12,4 m. Entram
-só as bordas (`edge` e `auto`), não muros nem áreas de escape. As suas
-sessões continuam somando pontos por cima.
+outros; Road Atlanta ainda não. Eles medem dirigindo, e o que marcam é o
+**fim do asfalto**: bate com a linha da zebra e com a borda do asfalto
+medidas aqui (0,46 e 0,43 m na mediana), não com a borda de fora da zebra
+(1,0 m). Por isso, no mapa, o levantamento só entra onde você não mediu — e,
+onde os seus pneus passaram além dele, ganha a largura da zebra. Entram só as
+bordas (`edge` e `auto`), não muros nem áreas de escape. Ficam em
+`dados/limites_pistas.json` (com os pontos aprendidos antes de 27/10/2026).
 
 É o limite **do jogo**, que é o que vale para a sua volta. Bases da pista
 real (a TUM Racetrack Database, por exemplo) cobrem poucos circuitos, têm a
@@ -961,7 +1022,6 @@ tela; o monitor só no arquivo, a menos que você passe `--verboso`.
 ## Próximos passos possíveis
 
 - Volta fantasma de referência sobreposta ao vivo, durante a pilotagem
-- Refinar os limites da pista acumulando várias sessões do mesmo circuito
 - Faixa de dispersão de todas as voltas sobreposta à melhor
 - Biblioteca de voltas de referência com busca por carro/pista
 - Exportação para MoTeC i2
