@@ -273,7 +273,7 @@ ALL_FIELD_NAMES: List[str] = [f.name for f in LAYOUTS[PACKET_C]]
 # ---------------------------------------------------------------------------
 
 FLAGS = [
-    (0, "car_on_track", "Carro na pista"),
+    (0, "car_on_track", "Na pista (ao vivo)"),   # desligado em replay (28/10/2026)
     (1, "paused", "Jogo pausado"),
     (2, "loading", "Carregando/processando"),
     (3, "in_gear", "Marcha engatada"),

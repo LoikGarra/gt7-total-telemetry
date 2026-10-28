@@ -10,6 +10,7 @@ Os dados ficam em um arquivo SQLite por sessão, em `sessoes/`.
 
 from __future__ import annotations
 
+import math
 import os
 import shutil
 import sqlite3
@@ -71,6 +72,7 @@ FLAGS_VOLTA = {
     "incompleta": "gravação incompleta",
     "mapeamento": "volta de mapeamento de limites",
     "largada": "largada",
+    "replay": "gravada de replay",
 }
 # Marcações que tiram a volta do relatório sozinhas, e que "Incluir todas"
 # não desfaz: volta com elas não é volta representativa. Reincluir uma a uma
@@ -240,36 +242,63 @@ class Session:
 # ---------------------------------------------------------------------------
 # Gravador ao vivo
 # ---------------------------------------------------------------------------
+# Entre duas amostras seguidas, o carro não anda isto: é teletransporte —
+# replay recomeçando ou rebobinado, sessão reiniciada, carro reposto na pista.
+SALTO_M = 30.0
+
+
 class SessionRecorder:
     """Consome pacotes decodificados e monta as voltas.
 
     Ligue em `GT7Client(on_packet=...)`. Enquanto `ativo` for False os pacotes
     são ignorados, então abrir e fechar a sessão é só chamar iniciar()/encerrar().
+
+    Grava ao vivo e em replay. Medido em 28/10/2026 (Road Atlanta, contra o
+    relógio): durante o replay o console manda o pacote C inteiro — piso por
+    pneu, contador de volta, tempo de volta — com o bit 0 das flags ("carro
+    na pista") DESLIGADO o tempo todo. O gravador exigia esse bit e jogava o
+    replay inteiro fora (2 testes, 6 min cada: 166 e 0 amostras). Sem o bit
+    0 também vêm telas paradas, que continuam de fora: volta -1 com todos os
+    valores congelados (replay parado, menu) e o carro parado no box depois
+    do replay.
+
+    Uma sessão é toda ao vivo ou toda replay (`replay`): o mesmo trecho nas
+    duas fontes viraria voltas repetidas e fora de ordem.
     """
 
     def __init__(self, pista: str = "", pneu: str = "", notas: str = "",
                  modo: str = "sessao"):
         self.sessao = Session(pista, pneu, notas)
         self.modo = modo            # "sessao" ou "volta_unica"
-        self.concluido = False      # vira True quando o modo volta_unica fecha
+        self.concluido = False      # parou sozinho (volta única, replay voltou)
+        self.motivo_fim = ""        # por que parou sozinho
         self.ativo = False
         self._lock = threading.Lock()
         self._volta_atual: Optional[Lap] = None
         self._ultimo_lap_count: Optional[int] = None
         self._ultimo_packet_id: Optional[int] = None
+        self._ultima_pos: Optional[tuple] = None
+        self._ultimo_cur_ms = 0
         self._dist = 0.0
         self._t0_ms = 0
+        self._quadros = 0           # relógio do replay, em quadros de 1/60 s
+        self.replay: Optional[bool] = None   # decidido no 1º pacote aceito
         self.pacotes_ignorados = 0
+        self.espera = ""            # por que o último pacote foi ignorado
+        self._ultimo_aceito = 0.0
 
     # ---- ciclo de vida -------------------------------------------------
     def iniciar(self) -> None:
         with self._lock:
             self.ativo = True
             self.concluido = False
+            self.motivo_fim = ""
             self._volta_atual = None
             self._ultimo_lap_count = None
             self._ultimo_packet_id = None
+            self._ultima_pos = None
             self._dist = 0.0
+            self.replay = None
             self.sessao.criada_em = datetime.now()
 
     def encerrar(self) -> Session:
@@ -277,15 +306,53 @@ class SessionRecorder:
         with self._lock:
             self.ativo = False
             self.sessao.encerrada_em = datetime.now()
-            # descarta o fiapo de volta que sobra ao fechar a sessão
-            if self._volta_atual and len(self._volta_atual.amostras) > 60:
-                self._volta_atual.parcial = True
-                self.sessao.voltas.append(self._volta_atual)
-            self._volta_atual = None
+            self._fechar_volta(parcial=True)
+        if self.replay:
+            for v in self.sessao.voltas:
+                if "replay" not in v.flags:
+                    v.flags.append("replay")
         marcar_parciais(self.sessao)
         marcar_incompletas(self.sessao)
         marcar_largadas(self.sessao)
         return self.sessao
+
+    def _parar(self, motivo: str) -> None:
+        """Encerra sozinho; o monitor fecha e salva a sessão. Chamar com o
+        lock."""
+        self._fechar_volta(parcial=True)
+        self.ativo = False
+        self.concluido = True
+        self.motivo_fim = motivo
+        _reg.info("gravacao encerrada sozinha: %s", motivo)
+
+    def _fechar_volta(self, parcial: bool) -> None:
+        """Guarda a volta em andamento. Fiapo de menos de 1 s (60 amostras)
+        não é volta: em 28/10 a sessão começou com uma "volta 2" de 2
+        amostras, resto da tentativa anterior do contra o relógio."""
+        v = self._volta_atual
+        self._volta_atual = None
+        if v is None or len(v.amostras) < 60:
+            return
+        if parcial:
+            v.parcial = True
+        self.sessao.voltas.append(v)
+
+    def _nova_volta(self, lap: int, d: Dict[str, Any], parcial: bool) -> None:
+        self._ultimo_lap_count = lap
+        self._volta_atual = Lap(lap, parcial=parcial)
+        # numa corrida a volta 1 começa no grid, não na linha
+        self._volta_atual.em_corrida = d.get("total_laps", 0) > 0
+        self._dist = 0.0
+        self._t0_ms = self._agora_ms(d)
+
+    def _agora_ms(self, d: Dict[str, Any]) -> int:
+        if self.replay:
+            return int(round(self._quadros * 1000.0 / 60.0))
+        return self._tempo_ms(d)
+
+    def _ignorar(self, motivo: str) -> None:
+        self.pacotes_ignorados += 1
+        self.espera = motivo
 
     # ---- alimentação ---------------------------------------------------
     def alimentar(self, d: Dict[str, Any]) -> None:
@@ -293,11 +360,39 @@ class SessionRecorder:
         if not self.ativo:
             return
         flags = d.get("flags_decoded", {})
-        if not flags.get("car_on_track") or flags.get("paused") or flags.get("loading"):
-            self.pacotes_ignorados += 1
+        if flags.get("paused") or flags.get("loading"):
+            self._ignorar("jogo pausado ou carregando")
+            return
+        replay = not flags.get("car_on_track")
+        if replay and (d["lap_count"] < 0 or (not flags.get("in_gear")
+                                              and d["speed_kmh"] < 5.0)):
+            self._ignorar("nenhum carro andando (menu, replay parado ou "
+                          "terminado)")
             return
 
         with self._lock:
+            if not self.ativo:
+                return
+            if self.replay is None:
+                self.replay = replay
+            elif replay != self.replay:
+                if any(not v.parcial for v in self.sessao.voltas):
+                    self._parar("o jogo passou %s; para gravar %s, abra outra "
+                                "sessão" % (("para o replay", "o replay") if replay
+                                            else ("do replay para a pista",
+                                                  "ao vivo")))
+                    return
+                # Até aqui, só pedaços de volta da outra fonte (abriu a
+                # sessão ainda na pista e foi para o replay): recomeça.
+                self.sessao.voltas = []
+                self._volta_atual = None
+                self._ultimo_lap_count = None
+                self._ultimo_packet_id = None
+                self._ultima_pos = None
+                self.replay = replay
+            self.espera = ""
+            self._ultimo_aceito = time.monotonic()
+
             if not self.sessao.car_name:
                 self.sessao.car_code = d["car_code"]
                 self.sessao.car_name = d.get("car_name", "")
@@ -308,61 +403,85 @@ class SessionRecorder:
 
             lap = d["lap_count"]
             pid = d["packet_id"]
+            pos = (d["position_x"], d["position_z"])
+            cur = d.get("current_lap_ms", 0) or 0
+            dp = (pid - self._ultimo_packet_id
+                  if self._ultimo_packet_id is not None else 0)
+            if replay:
+                # replay parado não manda pacote aceito: o relógio só anda
+                # com ele rodando, e a pausa não vira buraco na volta
+                self._quadros += min(max(dp, 1), 3)
 
             # primeira amostra da sessão
             if self._ultimo_lap_count is None:
-                self._ultimo_lap_count = lap
-                self._volta_atual = Lap(lap, parcial=True)  # não vimos o início
-                self._dist = 0.0
-                self._ultimo_packet_id = pid
-                self._t0_ms = self._tempo_ms(d)
+                self._nova_volta(lap, d, parcial=True)   # não vimos o início
 
-            # virada de volta
-            elif lap != self._ultimo_lap_count:
-                if self._volta_atual is not None and self._volta_atual.amostras:
-                    # o tempo oficial da volta que acabou vem em last_lap_ms
-                    if d["last_lap_ms"] > 0:
-                        self._volta_atual.tempo_ms = d["last_lap_ms"]
-                    if (self._volta_atual.numero == 1
-                            and self._volta_atual.em_corrida):
-                        _marcar_largada(self._volta_atual)
-                    self.sessao.voltas.append(self._volta_atual)
-                self._ultimo_lap_count = lap
-                self._volta_atual = Lap(lap)
-                # numa corrida a volta 1 começa no grid, não na linha
-                self._volta_atual.em_corrida = d.get("total_laps", 0) > 0
-                self._dist = 0.0
-                self._t0_ms = self._tempo_ms(d)
-                # no modo "uma volta só", para assim que a primeira volta
-                # inteira (não parcial) fecha
-                if self.modo == "volta_unica" and any(
-                        not x.parcial for x in self.sessao.voltas):
-                    self.ativo = False
-                    self.concluido = True
-                    self._volta_atual = None
+            else:
+                ant = self._ultimo_lap_count
+                pulou = (self._ultima_pos is not None
+                         and math.hypot(pos[0] - self._ultima_pos[0],
+                                        pos[1] - self._ultima_pos[1]) > SALTO_M)
+                salto = pulou and 0 <= dp < 30
+                # Replay rebobinado com ele parado: o packet_id andou muito
+                # (então o salto acima não vale), mas o tempo da volta do
+                # replay voltou E o carro mudou de lugar. Só o tempo não
+                # basta: no primeiro pacote de cada volta ele ainda traz o
+                # tempo da volta anterior (as voltas 2 a 4 do teste de 28/10
+                # saíam como parciais).
+                rebobinou = (replay and pulou and lap == ant
+                             and 0 < cur < self._ultimo_cur_ms - 500)
+                if replay and lap < ant:
+                    # recomeçou do início, ou voltou para uma volta anterior:
+                    # seguir gravaria voltas repetidas e fora de ordem
+                    self._parar("o replay voltou para uma volta anterior "
+                                "(recomeçou ou foi rebobinado)")
                     return
+                if salto or rebobinou or lap < ant:
+                    # o pedaço até aqui não fecha volta, e o que vem não
+                    # começa na linha: os dois são parciais
+                    self._fechar_volta(parcial=True)
+                    self._nova_volta(lap, d, parcial=True)
+                elif lap != ant:
+                    # virada de volta: o tempo oficial vem em last_lap_ms
+                    v = self._volta_atual
+                    if v is not None and v.amostras:
+                        if d["last_lap_ms"] > 0:
+                            v.tempo_ms = d["last_lap_ms"]
+                        if v.numero == 1 and v.em_corrida:
+                            _marcar_largada(v)
+                    self._fechar_volta(parcial=False)
+                    self._nova_volta(lap, d, parcial=False)
+                    # no modo "uma volta só", para assim que a primeira volta
+                    # inteira (não parcial) fecha
+                    if self.modo == "volta_unica" and any(
+                            not x.parcial for x in self.sessao.voltas):
+                        self.ativo = False
+                        self.concluido = True
+                        self._volta_atual = None
+                        return
 
             # integra distância
-            if self._ultimo_packet_id is not None:
-                dp = pid - self._ultimo_packet_id
-                if 0 < dp < 120:                      # ignora saltos absurdos
-                    self._dist += d["speed_mps"] * (dp / 60.0)
+            if 0 < dp < 120:                          # ignora saltos absurdos
+                self._dist += d["speed_mps"] * (dp / 60.0)
             self._ultimo_packet_id = pid
+            self._ultima_pos = pos
+            self._ultimo_cur_ms = cur
 
             if self._volta_atual is not None:
-                t = self._tempo_ms(d) - self._t0_ms
+                t = self._agora_ms(d) - self._t0_ms
                 if t < 0:
-                    t = self._volta_atual.amostras[-1][0] if self._volta_atual.amostras else 0
+                    t = (self._volta_atual.amostras[-1][0]
+                         if self._volta_atual.amostras else 0)
                 self._volta_atual.amostras.append(_amostra(d, t, self._dist))
 
     @staticmethod
     def _tempo_ms(d: Dict[str, Any]) -> int:
-        """Relógio da volta, derivado do `packet_id`.
+        """Relógio da volta ao vivo, derivado do `packet_id`.
 
         O `current_lap_ms` do pacote C parecia o caminho óbvio, mas em sessão
-        real ele passa a reportar 0 depois das primeiras voltas — e nem existe
-        nos pacotes A e B (os únicos disponíveis em replay). O `packet_id`
-        incrementa sempre, a 60 Hz, em todos os formatos.
+        real ele passa a reportar 0 depois das primeiras voltas. O
+        `packet_id` incrementa sempre, a 60 Hz. (No replay o relógio é
+        `_quadros`: o `packet_id` continua andando com o replay parado.)
         """
         return int(round(d["packet_id"] * 1000.0 / 60.0))
 
@@ -370,10 +489,17 @@ class SessionRecorder:
     def resumo(self) -> Dict[str, Any]:
         with self._lock:
             atual = self._volta_atual
+            # "GRAVANDO" sem nada entrando confunde: no teste de replay de
+            # 28/10 a tela dizia gravando e o gravador jogava tudo fora
+            parado = time.monotonic() - self._ultimo_aceito > 1.5
             return {
                 "ativo": self.ativo,
                 "modo": self.modo,
                 "concluido": self.concluido,
+                "motivo_fim": self.motivo_fim,
+                "replay": bool(self.replay),
+                "espera": (self.espera or "nenhum pacote chegando") if parado else "",
+                "ignorados": self.pacotes_ignorados,
                 "voltas": len(self.sessao.voltas),
                 "volta_atual": atual.numero if atual else None,
                 "amostras_atual": len(atual.amostras) if atual else 0,

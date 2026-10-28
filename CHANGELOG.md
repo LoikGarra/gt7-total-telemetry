@@ -10,6 +10,57 @@ mudança.
 
 ---
 
+## 28/10/2026 — Replay grava; "Uma volta só" não salvava
+
+Teste no console: contra o relógio em Road Atlanta gravado ao vivo (7
+voltas), depois o replay dele duas vezes, com "Gravar CSV" ligado (66.692
+pacotes). As duas sessões de replay ficaram com 166 e 0 amostras.
+
+O que o CSV mostrou:
+
+| | |
+|---|---|
+| pacote no replay | **C** (368 bytes) o tempo todo, com piso por pneu, contador e tempo de volta — inclusive pedindo B. O README e este registro diziam "em replay só vêm A e B": errado, ao menos na versão atual do jogo |
+| flags no replay | bit 0 ("carro na pista") **desligado** o tempo todo; marcha (bit 3) e turbo ligados |
+| tela parada / menu | volta -1, total -1, flags 0, todos os valores congelados (63 s idênticos) |
+| fim do replay | carro parado no box, flags 16 (sem marcha), velocidade 0 |
+| replay recomeçando | volta 5 → 0 com o carro 656 m adiante, de um pacote para o outro |
+| tempo da volta no replay | vale (`current_lap_ms` anda), mas o 1º pacote de cada volta ainda traz o da volta anterior |
+
+**Gravador** (`SessionRecorder`): aceita pacote sem o bit 0 quando há carro
+andando (volta ≥ 0 e marcha engatada ou mais de 5 km/h); pausado,
+carregando, volta -1 e carro parado sem marcha continuam de fora. Uma
+sessão é toda ao vivo ou toda replay — o mesmo trecho nas duas viraria
+voltas repetidas e fora de ordem: pedaços da outra fonte são descartados; se
+já havia volta inteira, encerra. Replay que volta para uma volta anterior
+(recomeçou ou foi rebobinado) encerra e salva; teletransporte (mais de 30 m
+entre amostras) dentro da volta corta em parciais. No replay o relógio da
+volta conta só os pacotes aceitos: pausar não abre buraco. As voltas saem
+marcadas "gravada de replay".
+
+Reproduzido com o CSV, pacote a pacote, contra a sessão ao vivo das mesmas
+voltas: V1-V4 com os mesmos tempos (1:23.680, 1:22.643, 1:22.791, 1:22.576),
+as mesmas amostras (5020, 4959, 4967, 4955), posição no mesmo instante com
+mediana de 0,00 m (máx. 1,14 m), velocidade 0,07 km/h, distância +0,05%.
+Os dois testes gravariam V0 (saída) + V1-V4 e parariam no recomeço.
+
+Achados no caminho:
+
+| Defeito | O que acontecia | Correção |
+|---|---|---|
+| **"Uma volta só" não salvava** | ao fechar sozinho, o monitor chamava o "abrir/fechar sessão", que só fechava gravador *ativo* — e o que fechou sozinho já não está; caía no "abrir" e trocava a volta gravada por uma sessão nova, vazia | fecha também o gravador `concluido`; confirmado contra a versão anterior |
+| voltas 2+ do replay viravam parciais | a regra de "rebobinou" via o tempo velho do 1º pacote da volta | rebobinar exige também o carro mudar de lugar |
+| fiapo de volta | a sessão ao vivo começou com uma "volta 2" de 2 amostras, resto da tentativa anterior | pedaço de menos de 60 amostras não vira volta |
+| "GRAVANDO" sem gravar nada | a tela não dizia que os pacotes estavam sendo jogados fora | "GRAVANDO REPLAY", ou "aguardando: motivo" depois de 1,5 s sem pacote aceito; ao encerrar, o motivo e quantos foram ignorados |
+
+O LED virou **"Na pista (ao vivo)"**: apagado no replay é o jogo, não
+defeito.
+
+Testes: `tests/test_replay.py` (10), com pacotes iguais aos do CSV. 136 no
+total.
+
+---
+
 ## 27/10/2026 — Mapa acumulado da pista
 
 Pedido: juntar as coordenadas de todas as sessões de uma pista, descartar o

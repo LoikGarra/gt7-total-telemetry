@@ -578,15 +578,24 @@ class App(tk.Tk):
         self.tree_voltas.tag_configure("melhor", foreground=GREEN)
 
     def _toggle_sessao(self):
-        if self.recorder and self.recorder.ativo:
-            self.sessao = self.recorder.encerrar()
+        # `concluido`: parou sozinho (uma volta só, replay que voltou). Sem
+        # ele aqui, o fechamento automático caía no "abrir sessão" e trocava
+        # a sessão gravada por uma nova, vazia.
+        if self.recorder and (self.recorder.ativo or self.recorder.concluido):
+            rec = self.recorder
+            self.sessao = rec.encerrar()
             self.recorder = None
-            _reg.info("sessao encerrada: %d volta(s) capturada(s)",
-                      len(self.sessao.voltas))
+            _reg.info("sessao encerrada: %d volta(s) capturada(s)%s",
+                      len(self.sessao.voltas),
+                      ", %d pacote(s) ignorado(s)" % rec.pacotes_ignorados
+                      if rec.pacotes_ignorados else "")
             self.btn_sessao.configure(text="Abrir sessão")
+            motivo = (" · parou sozinho: " + rec.motivo_fim) if rec.motivo_fim else ""
             if not self.sessao.voltas:
                 self.lbl_sessao.configure(
-                    text="Sessão encerrada sem nenhuma volta completa.")
+                    text="Sessão encerrada sem nenhuma volta completa%s%s."
+                         % (motivo, " · último pacote ignorado: " + rec.espera
+                            if rec.espera else ""))
             else:
                 self._detectar_pista(self.sessao)
                 self._marcar_boxes(self.sessao)
@@ -600,8 +609,10 @@ class App(tk.Tk):
                 self._aprender_pista(self.sessao,
                                     avisar=getattr(self, "_mapeando", False))
                 self.lbl_sessao.configure(
-                    text="Sessão encerrada · %d voltas · salva em %s"
-                         % (len(self.sessao.voltas), os.path.basename(caminho)))
+                    text="Sessão encerrada · %d voltas%s · salva em %s%s"
+                         % (len(self.sessao.voltas),
+                            " de replay" if rec.replay else "",
+                            os.path.basename(caminho), motivo))
             self._atualizar_lista_voltas()
             self._atualizar_paineis()
             return
@@ -1490,8 +1501,8 @@ class App(tk.Tk):
             self._avisar("procurando o formato que o console responde...")
         else:
             self._avisar("pedindo pacote %s — se nada chegar em alguns "
-                         "segundos, o console não envia esse formato agora "
-                         "(em replay só vêm A e B)." % tipo)
+                         "segundos, o console não envia esse formato agora."
+                         % tipo)
 
     def _avisar(self, texto: str) -> None:
         rot = getattr(self, "lbl_status_tipo", None)
@@ -1601,14 +1612,21 @@ class App(tk.Tk):
                     ("  |  " + snap["last_error"]) if snap["last_error"] else ""))
 
         if self.recorder and not self.recorder.ativo and self.recorder.concluido:
-            self._toggle_sessao()          # volta única: fecha sozinho
+            self._toggle_sessao()          # parou sozinho: fecha e salva
         elif self.recorder and self.recorder.ativo:
             r = self.recorder.resumo()
-            self.lbl_sessao.configure(
-                text="GRAVANDO · volta %s · %d voltas fechadas · %.0f m nesta volta"
-                     % (r["volta_atual"] if r["volta_atual"] else "-",
-                        r["voltas"], r["dist_atual"]),
-                foreground=GREEN)
+            if r["espera"]:
+                self.lbl_sessao.configure(
+                    text="GRAVANDO · aguardando: %s · %d voltas fechadas"
+                         % (r["espera"], r["voltas"]), foreground=YELLOW)
+            else:
+                self.lbl_sessao.configure(
+                    text="GRAVANDO%s · volta %s · %d voltas fechadas · %.0f m "
+                         "nesta volta"
+                         % (" REPLAY" if r["replay"] else "",
+                            r["volta_atual"] if r["volta_atual"] is not None
+                            else "-", r["voltas"], r["dist_atual"]),
+                    foreground=GREEN)
 
         data = snap["data"]
         if not data or self.var_freeze.get():

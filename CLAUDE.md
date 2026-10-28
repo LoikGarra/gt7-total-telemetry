@@ -60,6 +60,9 @@ Para investigar: `GT7_LOG=DEBUG`; o log fica em `logs/`.
   pelo PID (`Start-Process -PassThru` / `$!`) e conferir que morreu —
   `taskkill //IM python.exe` fecha também o monitor do usuário, se aberto.
 - Piso por pneu: o GT7 manda T/C/G (grama é **G**, não D). O simulador imita.
+- Replay: o console manda o pacote C completo com o bit 0 das flags
+  desligado (medido em 28/10/2026); o gravador aceita. Sessão é toda ao vivo
+  ou toda replay.
 - Reconhecimento de pista: primeiro pela posição (`tracks.identificar_por_posicao`,
   contra `dados/tracados_gt_telemetry.json` — dados de terceiros, MIT, regerar
   só com `helper/atualizar_tracados.py`); o catálogo é o reserva.

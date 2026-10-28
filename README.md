@@ -276,7 +276,8 @@ saída.
 
 Botão direito numa volta abre o menu de marcações: **parada nos boxes, batida,
 saída de pista, erro de frenagem, tráfego, volta de referência, outro
-problema** — e "Anotar..." para escrever o que houve. Marcar box, batida,
+problema** — e "Anotar..." para escrever o que houve. (Largada, gravação
+incompleta, volta de mapeamento e gravada de replay o programa põe sozinho.) Marcar box, batida,
 saída ou erro de frenagem **tira a volta do relatório automaticamente**, para
 não sujar a média e a consistência. As marcações aparecem na tabela do
 relatório e vão junto no contexto da IA, que leva em conta o problema antes de
@@ -297,16 +298,35 @@ temperaturas (troca de pneus). As voltas detectadas já saem marcadas.
 
 ### Capturar uma volta só
 
-No seletor **Capturar** escolha "Uma volta só": a gravação encerra sozinha
-quando a primeira volta inteira fechar. É o modo para montar uma biblioteca de
-**voltas de referência** — inclusive capturando a telemetria de um replay de
-piloto rápido, marcando a volta como "volta de referência" e comparando a sua
-contra ela depois.
+No seletor **Capturar** escolha "Uma volta só": a gravação encerra e salva
+sozinha quando a primeira volta inteira fechar. É o modo para montar uma
+biblioteca de **voltas de referência** — inclusive capturando a telemetria de
+um replay de piloto rápido, marcando a volta como "volta de referência" e
+comparando a sua contra ela depois.
 
-> Atenção com replay: os pacotes `~` e `C` **não são transmitidos em replay**,
-> só `A` e `B`. Numa volta capturada assim você não terá tipo de piso, ângulo
-> de roda nem categoria do carro — o resto (traçado, velocidade, pedais,
-> temperatura de pneu) vem normal.
+### Gravar um replay
+
+O replay grava como uma sessão ao vivo: abra a sessão (antes de dar play ou
+com o replay já parado no começo), dê play e deixe correr. Medido em
+28/10/2026, gravando as mesmas voltas ao vivo e em replay: **tempos,
+amostras e traçado idênticos** (posição no mesmo instante com 0,00 m de
+diferença na mediana), com piso por pneu e tudo — o console manda o pacote C
+completo no replay, qualquer que seja o tipo pedido.
+
+- A linha da aba Sessão diz **GRAVANDO REPLAY**, e as voltas ficam marcadas
+  "gravada de replay".
+- O LED **"Na pista (ao vivo)"** fica apagado no replay: é o jogo que
+  desliga esse sinal. Se a linha disser **"aguardando: ..."**, os pacotes
+  estão chegando mas não há carro andando (menu, replay parado ou terminado).
+- **Pausar** não estraga a volta: o relógio só anda com o replay rodando.
+- Quando o replay **recomeça** ou volta para uma volta anterior, a gravação
+  encerra e salva sozinha — seguir gravaria as mesmas voltas de novo.
+  Rebobinar dentro da mesma volta corta aquela volta em dois pedaços
+  parciais.
+- Uma sessão é toda ao vivo ou toda replay. Abriu a sessão ainda na pista e
+  foi para o replay? O pedacinho ao vivo é descartado. Se já havia volta
+  inteira ao vivo, a gravação encerra e salva o que tinha: abra outra sessão
+  para o replay.
 
 ### Comentário e análise da IA
 
