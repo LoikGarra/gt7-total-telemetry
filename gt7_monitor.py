@@ -31,6 +31,7 @@ from datetime import datetime
 from tkinter import filedialog, messagebox, ttk
 from typing import Any, Dict, Optional
 
+from gt7 import __version__
 from gt7 import ai
 from gt7 import analysis as an
 from gt7 import cars
@@ -219,7 +220,7 @@ class Led(tk.Canvas):
 class App(tk.Tk):
     def __init__(self, ip: str = "", ptype: str = "auto"):
         super().__init__()
-        self.title("GT7 Telemetria - Monitor de Validação")
+        self.title("GT7 Telemetria %s - Monitor de Validação" % __version__)
         self.geometry("1180x820")
         self.minsize(1000, 700)
         self.configure(bg=BG)

@@ -50,7 +50,12 @@ Para investigar: `GT7_LOG=DEBUG`; o log fica em `logs/`.
 - Nunca quebrar `.db` antigos: coluna nova entra por migração `ALTER TABLE`.
 - Falha ao gravar dado do usuário não pode sumir em `except: pass` — loga.
 - Paleta `#3987e5 #d95926 #199e70 #c98500` testada para daltonismo.
-- Mudança relevante ganha entrada datada no topo do `CHANGELOG.md`.
+- Versão em `gt7/__init__.py` (aparece no título da janela e no log).
+  Cada entrega ao usuário sobe a versão — correção: PATCH (0.7.1 → 0.7.2);
+  recurso novo: MINOR (0.7.x → 0.8.0) — com entrada `## X.Y.Z — data —
+  título` no topo do `CHANGELOG.md`, commit e etiqueta anotada `vX.Y.Z`
+  (mensagem: "Versão X.Y.Z — título" e um resumo curto). Commit só de dados
+  aprendidos não sobe versão. Commit e etiqueta só quando o usuário pedir.
 
 ## Ambiente (Windows)
 

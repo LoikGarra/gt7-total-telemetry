@@ -487,6 +487,20 @@ você abrir o relatório antes mesmo de rodar no console.
 
 ---
 
+## Versões
+
+A versão aparece no título da janela (e no registro em `logs/`). O
+`CHANGELOG.md` diz o que entrou em cada uma. No git, cada versão tem uma
+etiqueta `vX.Y.Z` com o resumo dela:
+
+```bash
+git tag -n9
+```
+
+Para usar uma versão antiga por um tempo, `git switch --detach v0.6.0`; para
+voltar à atual, `git switch main`. As sessões, o mapa e a configuração ficam
+fora do git: trocar de versão não mexe neles.
+
 ## Estrutura
 
 ```

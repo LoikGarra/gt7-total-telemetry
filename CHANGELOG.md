@@ -6,11 +6,13 @@ as decisões que parecem estranhas de fora, os erros que custaram tempo, e os
 números que foram medidos e não devem ser re-derivados do zero.
 
 As datas são a última modificação de cada arquivo, não a data exata de cada
-mudança.
+mudança. Cada entrada traz a versão em que entrou (`MAJOR.MINOR.PATCH`: sobe
+o PATCH numa correção, o MINOR num recurso novo); no git, cada versão tem a
+etiqueta `vX.Y.Z` com o resumo dela (`git tag -n9` lista todas).
 
 ---
 
-## 28/10/2026 — Barras do Painel; abrir sem o console
+## 0.7.1 — 28/10/2026 — Barras do Painel; abrir sem o console; versões numeradas
 
 **Acelerador, freio e embreagem enchiam só parte da barra em 100%.** A
 `Bar` desenhava com a largura pedida na criação (380 px), mas o `pack`
@@ -30,9 +32,14 @@ Trabalho (`pyw.exe "...\gt7_monitor.pyw"`). Testado como o duplo clique
 faria, pelo `.pyw` e pelo atalho: processo `pythonw`, nenhum console ligado
 a ele, fechamento pelo X registrado no log.
 
+**Versões numeradas.** O programa dizia 0.1.0 desde a restauração do
+backup. O histórico ganhou etiquetas `v0.1.0` a `v0.7.0` (com a data de
+cada commit e o resumo da versão), cada entrada deste registro ganhou o
+número dela, e a versão aparece no título da janela e no registro.
+
 ---
 
-## 28/10/2026 — CSV de uma sessão ou de uma volta
+## 0.7.0 — 28/10/2026 — CSV de uma sessão ou de uma volta
 
 Pedido: manter o "Gravar CSV" da barra como está (grava todo pacote que
 chega, para investigar defeitos — foi ele que mostrou o bit 0 desligado no
@@ -63,7 +70,7 @@ janela do mapa — 11 de 11. A fileira de botões da aba Sessão pede 1109 px
 
 ---
 
-## 28/10/2026 — Replay grava; "Uma volta só" não salvava
+## 0.6.1 — 28/10/2026 — Replay grava; "Uma volta só" não salvava
 
 Teste no console: contra o relógio em Road Atlanta gravado ao vivo (7
 voltas), depois o replay dele duas vezes, com "Gravar CSV" ligado (66.692
@@ -114,7 +121,7 @@ total.
 
 ---
 
-## 27/10/2026 — Mapa acumulado da pista
+## 0.6.0 — 27/10/2026 — Mapa acumulado da pista
 
 Pedido: juntar as coordenadas de todas as sessões de uma pista, descartar o
 que diverge, completar o que falta numa com o que as outras têm, e somar o
@@ -200,7 +207,7 @@ saía 0,4 m errada na zigue-zague. 126 no total, em 3.14 e 3.13.
 
 ---
 
-## 27/10/2026 — Corrida real de Road Atlanta: box, marcações e validação
+## 0.5.1 — 27/10/2026 — Corrida real de Road Atlanta: box, marcações e validação
 
 Sessão de 26/10/2026: Nissan GT-R Gr.4, corrida de 27 voltas com uma parada
 (30 voltas gravadas, 47,6 MB). Funcionou o que entrou em 25/10: pista
@@ -241,7 +248,7 @@ linha, cache, "Incluir todas", rótulo do menu, modelo com volta marcada).
 
 ---
 
-## 25/10/2026 — Pista reconhecida pela posição; largada; tanque do carro
+## 0.5.0 — 25/10/2026 — Pista reconhecida pela posição; largada; tanque do carro
 
 Aprendido com dois projetos de telemetria do GT7 (zetetos/gt-telemetry, em
 Go, e jbhoorasingh/gt7-datalogger, em Python/React, os dois MIT) e conferido
@@ -311,7 +318,7 @@ largada, tanque).
 
 ---
 
-## 25/10/2026 — Limites da comunidade; voltas de saída que ainda passavam
+## 0.4.0 — 25/10/2026 — Limites da comunidade; voltas de saída que ainda passavam
 
 **Importador de levantamentos da comunidade** (`limites.importar_comunidade`,
 botão "Limites da comunidade" na aba Sessão). O projeto
@@ -353,7 +360,7 @@ pontos da sessão aberta (`limites.juntar`).
 
 ---
 
-## 25/10/2026 — Limites da pista medidos pelos pneus
+## 0.3.0 — 25/10/2026 — Limites da pista medidos pelos pneus
 
 **Defeito grave achado no caminho: nenhuma saída de pista era detectada.**
 `_amostra` contava como fora o pneu com letra **D**, que é o que a
@@ -406,7 +413,7 @@ seriam 0) e pontos de borda dos dois lados.
 
 ---
 
-## 25/10/2026 — Análise do treino real de Road Atlanta
+## 0.2.1 — 25/10/2026 — Análise do treino real de Road Atlanta
 
 Primeira sessão real depois da troca de computador: Nissan GT-R Gr.4, Road
 Atlanta, macio, 15 voltas. Conexão perfeita — **210.071 pacotes, 0 perdidos,
@@ -447,7 +454,7 @@ Desempenho conferido: sessão de 20 MB carrega em 0,5 s, relatório HTML em
 
 ---
 
-## 25/10/2026 — Estratégia: do treino ao tempo total de prova
+## 0.2.0 — 25/10/2026 — Estratégia: do treino ao tempo total de prova
 
 Pedido do piloto: gravar voltas com cada pneu, informar a prova (voltas,
 tempo de parada, pneus e paradas obrigatórios, tempos que o treino não mede)
@@ -502,7 +509,7 @@ tanque). A aba é testada com uma janela Tk real.
 
 ---
 
-## 25/10/2026 — Configuração perdia o IP e a pista
+## 0.1.2 — 25/10/2026 — Configuração perdia o IP e a pista
 
 `save_config` gravava o dicionário recebido por cima do arquivo. Conectar
 gravava só `ip` e `packet_type`, apagando a pista salva; trocar o tipo de
@@ -512,7 +519,7 @@ junto. Agora `save_config` mescla com o que já está no arquivo.
 
 ---
 
-## 05/10/2026 — Python 3.14, Tk 9 e anthropic 1.x
+## 0.1.1 — 05/10/2026 — Python 3.14, Tk 9 e anthropic 1.x
 
 Projeto levado para um computador novo, com Python 3.14.7 (que traz o Tk 9.0)
 e `anthropic` 1.11. Rodado com `-X dev -W always`: análises, estratégia,
@@ -526,6 +533,13 @@ recurso aberto. O código já era compatível; mudaram três coisas:
 - **`requirements.txt`:** `anthropic>=1,<2`. O `ai.py` não usa nada que o 1.x
   removeu (`httpx`, `temperature`, `with_raw_response`, Text Completions).
 - **README:** mínimo Python 3.10, exigido pelo `anthropic` 1.x.
+
+---
+
+## 0.1.0 — 05/10/2026 — Projeto restaurado do backup
+
+O git começou aqui, com o projeto trazido do computador antigo. As entradas
+abaixo, de 05/09 a 21/09/2026, são todas desta versão.
 
 ---
 
