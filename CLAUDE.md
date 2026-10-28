@@ -49,7 +49,14 @@ Para investigar: `GT7_LOG=DEBUG`; o log fica em `logs/`.
   `log.limitar()`.
 - Nunca quebrar `.db` antigos: coluna nova entra por migração `ALTER TABLE`.
 - Falha ao gravar dado do usuário não pode sumir em `except: pass` — loga.
-- Paleta `#3987e5 #d95926 #199e70 #c98500` testada para daltonismo.
+- Paleta `#3987e5 #d95926 #199e70 #c98500` testada para daltonismo (gráficos).
+- Interface: cores, fontes e controles só por `gt7/tema.py` (`tema.f/ft/fn/fd`
+  para fontes; estilos `Accent.TButton`, `Card.TFrame` etc.). `ui_report` e
+  `tkcharts` não usam estilo ttk próprio do tema (os testes os montam sem ele).
+  `tests/test_ui_inventario.py` exige que nada da interface suma; se um recurso
+  mudar DE PROPÓSITO, regravar: `python tests/ui_inventario.py --gravar`.
+- Imagem de elemento ttk: grande (o miolo é repetido como azulejo; 24 px fazia
+  a janela levar 9,5 s para abrir) e com `width`/`height` mínimos.
 - Versão em `gt7/__init__.py` (aparece no título da janela e no log).
   Cada entrega ao usuário sobe a versão — correção: PATCH (0.7.1 → 0.7.2);
   recurso novo: MINOR (0.7.x → 0.8.0) — com entrada `## X.Y.Z — data —

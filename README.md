@@ -186,6 +186,11 @@ python gt7_console.py 192.168.0.10 --csv sessao.csv # grava tudo em CSV
 
 ## A interface
 
+Visual escuro e minimalista (desde a 0.8.0): cartões, botões e campos de
+cantos redondos, abas sublinhadas, conta-giros em segmentos. Tudo vem de
+`gt7/tema.py` — paleta, fontes e controles, sem dependência nova. Só a aba
+que está na tela se atualiza com a telemetria.
+
 | Aba | Para que serve |
 |---|---|
 | **Painel** | leitura ao vivo: velocidade, RPM com zona de alerta, marcha, pedais, corrida, motor, flags, pneus e nome do carro |
@@ -517,6 +522,7 @@ gt7/
                     diagrama G-G, balanço, uso do motor, micro-setores
   ai.py             comentário da IA sobre uma comparação de voltas (opcional)
   tracks.py         reconhecimento da pista e estimativa dos limites do asfalto
+  tema.py           visual da interface: paleta, fontes, controles desenhados
   limites.py        bordas medidas pelos pneus; levantamentos importados
   mapa.py           mapa acumulado da pista: todas as sessões, filtradas
   tkcharts.py       gráficos em Canvas do tkinter (linhas, mapa, barras)

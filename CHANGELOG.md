@@ -12,6 +12,74 @@ etiqueta `vX.Y.Z` com o resumo dela (`git tag -n9` lista todas).
 
 ---
 
+## 0.8.0 — 28/10/2026 — Visual novo, mais leve
+
+Pedido: interface mais atual, minimalista e leve, **sem perder nenhuma
+função e sem bug novo** — garantido com testes variados.
+
+**Antes de mexer, uma referência.** `tests/ui_inventario.py` monta o monitor
+de verdade com uma sessão sintética, abre as 8 abas e os 8 diálogos e anota
+tudo o que se vê e aciona: botões (e se têm comando), caixas de marcar,
+listas, campos, abas, colunas, os 28 itens do menu da volta, textos fixos e
+quantos gráficos de cada tipo cada painel desenha. Gravado com a interface
+ANTIGA em `tests/dados/inventario_ui.json`; `test_ui_inventario.py` exige
+que tudo dele continue lá (Tk 9 e Tk 8.6 dão o mesmo inventário). Também
+capturas de tela e tempos de antes, com o simulador mandando telemetria.
+
+**`gt7/tema.py` (novo).** Paleta, fontes e os controles, num lugar só:
+
+- um tema ttk ("gt7", derivado do "clam") cujos botões, campos, listas,
+  caixas de marcar, abas sublinhadas, barras de rolagem finas e cartões têm
+  cantos redondos — imagens PNG geradas no próprio código, com borda
+  suavizada (distância com sinal, pixel a pixel), esticadas pelo ttk em 9
+  partes. Nenhuma dependência nova;
+- fundo quase preto azulado, superfícies em degraus discretos, texto em três
+  tons; destaque único no azul `#3987e5`, o mesmo da paleta dos gráficos (que
+  não mudou). Verde/âmbar/vermelho só como estado. Contraste conferido pela
+  WCAG 2.1 (texto ≥ 4,5; grande ≥ 3) num teste;
+- fontes do Windows 11 quando existem (Segoe UI Variable; Bahnschrift nos
+  números grandes; Cascadia Mono nos valores), com as de sempre como reserva.
+
+No monitor: barra de cima com nome e versão e o "Conectar" como botão de
+destaque; cartões no Painel; conta-giros em segmentos (verde até o alerta,
+âmbar até o limitador, vermelho depois, a faixa de alerta apagada em
+vermelho escuro); barras de pedal finas com o valor ao lado; indicadores de
+flag em bolinhas suavizadas; aba Sessão com os botões em dois grupos
+("Sessão" e "Pista e pneus") — numa fileira pediam 1109 px e ficavam
+cortados no tamanho mínimo da janela (1000), agora 863. Relatório, gráficos e
+diálogos nas mesmas cores e fontes.
+
+**Mais leve.** O Painel custava **24 ms** por atualização, 20 vezes por
+segundo, mesmo escondido atrás de outra aba. Agora só a aba visível se
+atualiza (Painel, Todos os campos ou Bruto), e o Painel só reescreve o
+rótulo cujo texto mudou: **2,5 ms**. Gravação de sessão e CSV não mudam (rodam
+na thread de rede).
+
+Achados no caminho:
+
+| Defeito | O que acontecia | Correção |
+|---|---|---|
+| janela levava 9,5 s para abrir | o ttk preenche o miolo do cartão repetindo o centro da imagem (6×6 px, com transparência): milhares de colagens por desenho | imagens grandes (cartão 256 px; botões, campos e abas 96×40): 0,45 s |
+| gerar as imagens custava 140 ms | Python pixel a pixel | só as pontas de cada linha variam; o resto se repete (conferido: imagem idêntica à calculada ponto a ponto). 51 ms |
+| botões e campos com 40 px de altura | o ttk usa o tamanho da imagem como mínimo | `width`/`height` mínimos no `element_create` |
+| "60.0 L de 100 L (60%" cortado | rótulo de largura fixa curto demais | 24 caracteres |
+
+Abertura (importar + montar + primeiro desenho): 1,0–1,3 s antes, ~1,1 s
+agora. Montar Relatório/Voltas/Estratégia: igual (≈2 s, os gráficos).
+
+Testes: `test_ui_inventario.py` (4) e `test_tema.py` (16: contraste, PNG
+válido e idêntico ao cálculo lento, tema no Tk 9 e 8.6, altura dos
+controles, Painel sem reescrever o que não mudou, só a aba visível, barras e
+conta-giros). 169 no total, em 3.14 e 3.13. Fumaça com o monitor de verdade
+e cópias das sessões reais de Road Atlanta e Autopolis, nos dois Pythons:
+11 de 11 (carregar, incluir/excluir, marcar, abas, CSV, exportar, mapa).
+Ao vivo com o simulador, nos dois: 9 de 9 (Painel, Todos os campos, Bruto,
+gravar sessão pela interface trocando de aba, mapa em segundo plano,
+relatório da recém-gravada, "Gravar CSV", "Uma volta só" fechando e
+salvando sozinho, desconectar).
+
+---
+
 ## 0.7.1 — 28/10/2026 — Barras do Painel; abrir sem o console; versões numeradas
 
 **Acelerador, freio e embreagem enchiam só parte da barra em 100%.** A

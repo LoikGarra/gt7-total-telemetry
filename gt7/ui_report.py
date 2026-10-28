@@ -19,17 +19,19 @@ from . import estrategia as est
 from . import limites
 from . import log
 from . import mapa
+from . import tema
 from . import tkcharts as tc
 from . import tracks
 from .session import Session
 
 _reg = log.obter("paineis")
 
-BG = "#15181d"
-PANEL = "#1b2029"
-FG = "#e6e9ef"
-MUTED = "#7d8593"
-GRADE = "#262d38"
+# cores do tema (gt7/tema.py)
+BG = tema.FUNDO
+PANEL = tema.SUPERFICIE
+FG = tema.TEXTO
+MUTED = tema.MUDO
+GRADE = tema.LINHA
 
 
 def ms(v) -> str:
@@ -86,8 +88,8 @@ class Rolavel(ttk.Frame):
     # ---- blocos ---------------------------------------------------------
     def titulo(self, texto: str):
         f = ttk.Frame(self.corpo)
-        f.pack(fill="x", pady=(16, 6))
-        ttk.Label(f, text=texto, font=("Segoe UI", 12, "bold")).pack(anchor="w")
+        f.pack(fill="x", pady=(20, 8))
+        ttk.Label(f, text=texto, font=tema.ft(13)).pack(anchor="w")
         tk.Frame(f, bg=GRADE, height=1).pack(fill="x", pady=(4, 0))
 
     def nota(self, texto: str):
@@ -158,7 +160,7 @@ class PainelSessao(Rolavel):
         cab = ttk.Frame(self.corpo)
         cab.pack(fill="x", pady=(4, 2))
         ttk.Label(cab, text="%s%s" % (pista, auto),
-                  font=("Segoe UI", 14, "bold")).pack(anchor="w")
+                  font=tema.ft(16)).pack(anchor="w")
         ttk.Label(cab, foreground=MUTED,
                   text="%s · %s%s · pneu %s · %s"
                        % (sessao.criada_em.strftime("%d/%m/%Y %H:%M"),
@@ -805,7 +807,7 @@ class PainelComparar(ttk.Frame):
         if not disp:
             motivos = "; ".join(m for _b, _ok, m in ai.backends())
             self.btn_ia.configure(state="disabled")
-            self.lbl_ia.configure(text=motivos, foreground="#e8474b")
+            self.lbl_ia.configure(text=motivos, foreground=tema.ERRO)
             return
         self.btn_ia.configure(state="normal")
         self.chk_prof.configure(state="normal")
@@ -881,7 +883,7 @@ class PainelComparar(ttk.Frame):
 
         cab = ttk.Frame(self.area.corpo)
         cab.pack(fill="x", pady=(2, 6))
-        ttk.Label(cab, font=("Segoe UI", 13, "bold"),
+        ttk.Label(cab, font=tema.ft(14),
                   text="A: V%d %s  ×  B: V%d %s   (%+.3f s)"
                        % (vA.numero, vA.tempo_str(), vB.numero, vB.tempo_str(),
                           dif)).pack(anchor="w")
@@ -902,9 +904,9 @@ class PainelComparar(ttk.Frame):
             quadro = tk.Frame(self.area.corpo, bg=PANEL, highlightbackground=GRADE,
                               highlightthickness=1)
             quadro.pack(fill="x", pady=(0, 6))
-            tk.Label(quadro, text=self._texto_ia, bg=PANEL, fg="#e6e9ef",
+            tk.Label(quadro, text=self._texto_ia, bg=PANEL, fg=FG,
                      justify="left", anchor="w", wraplength=980,
-                     font=("Segoe UI", 10), padx=12, pady=10).pack(fill="x")
+                     font=tema.f(10), padx=12, pady=10).pack(fill="x")
 
         # ---- números ----
         tiles = tc.Tiles(self.area.corpo, bg=PANEL)
@@ -1367,7 +1369,7 @@ class PainelEstrategia(ttk.Frame):
     def _escolher_sessoes(self):
         if self.sessao is None:
             self.lbl.configure(text="abra uma sessão primeiro",
-                               foreground="#e8474b")
+                               foreground=tema.ERRO)
             return
         itens = self._candidatas()
         jan = tk.Toplevel(self)
@@ -1602,7 +1604,7 @@ class PainelEstrategia(ttk.Frame):
             tk.Label(self.area.corpo, bg=BG, fg=cor,
                      text="%d de %d pneu(s) com treino suficiente para calcular"
                           % (dg["prontos"], dg["total"]),
-                     font=("Segoe UI", 10, "bold")).pack(anchor="w", pady=(2, 4))
+                     font=tema.f(10, "bold")).pack(anchor="w", pady=(2, 4))
         if dg["stints_sem_rotulo"]:
             self.area.nota("%d stint(s) sem pneu rotulado — eles ficam de fora "
                            "do cálculo. Rotule em Sessão → \"Pneus / "
@@ -1680,12 +1682,12 @@ class PainelEstrategia(ttk.Frame):
             return
         if not self._modelos:
             self.lbl.configure(text="rotule os pneus dos stints primeiro",
-                               foreground="#e8474b")
+                               foreground=tema.ERRO)
             return
         try:
             corrida = self.montar_corrida()
         except ValueError as exc:
-            self.lbl.configure(text=str(exc), foreground="#e8474b")
+            self.lbl.configure(text=str(exc), foreground=tema.ERRO)
             return
         self._guardar()
         modelos = dict(self._modelos)
@@ -1729,11 +1731,11 @@ class PainelEstrategia(ttk.Frame):
         quadro = tk.Frame(self.area.corpo, bg=PANEL, highlightbackground=GRADE,
                           highlightthickness=1)
         quadro.pack(fill="x", pady=(2, 6))
-        tk.Label(quadro, bg=PANEL, fg=FG, font=("Segoe UI", 13, "bold"),
+        tk.Label(quadro, bg=PANEL, fg=FG, font=tema.ft(14),
                  text="%s  ·  %d parada(s)" % (est.descrever(melhor),
                                               melhor["paradas"])
                  ).pack(anchor="w", padx=10, pady=(8, 0))
-        tk.Label(quadro, bg=PANEL, fg=tc.SERIE[2], font=("Segoe UI", 12, "bold"),
+        tk.Label(quadro, bg=PANEL, fg=tc.SERIE[2], font=tema.ft(13),
                  text="Tempo total estimado: %s" % _tempo_prova(mc["media_s"])
                  ).pack(anchor="w", padx=10)
         segunda = res["finalistas"][1] if len(res["finalistas"]) > 1 else None

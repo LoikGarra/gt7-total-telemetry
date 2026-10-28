@@ -10,13 +10,16 @@ import math
 import tkinter as tk
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
-# paleta (mesma do relatório HTML, tema escuro)
-SUP = "#1b2029"
-GRADE = "#262d38"
-EIXO = "#39424f"
-TINTA = "#f2f4f8"
-TINTA2 = "#aeb4c0"
-MUDO = "#7d8593"
+from . import tema
+
+# Fundo, grade e textos vêm do tema da interface (gt7/tema.py); as cores
+# das séries e das rampas continuam as testadas para daltonismo.
+SUP = tema.SUPERFICIE
+GRADE = "#1f242d"
+EIXO = tema.LINHA_FORTE
+TINTA = tema.TEXTO
+TINTA2 = tema.TEXTO2
+MUDO = tema.MUDO
 SERIE = ["#3987e5", "#d95926", "#199e70", "#c98500"]
 CORES_RODA = {"fl": SERIE[0], "fr": SERIE[1], "rl": SERIE[2], "rr": SERIE[3]}
 BOM, ATENCAO, CRITICO = "#0ca30c", "#fab219", "#d03b3b"
@@ -137,17 +140,17 @@ class GraficoLinhas(Base):
 
         if self.titulo:
             self.create_text(L - 46, 14, anchor="w", text=self.titulo,
-                             fill=TINTA, font=("Segoe UI", 10, "bold"))
+                             fill=TINTA, font=tema.ft(10))
         for t in _ticks(y0, y1):
             yy = ey(t)
             self.create_line(px0, yy, px1, yy, fill=GRADE)
             self.create_text(px0 - 6, yy, anchor="e", text=num(t, self.casas),
-                             fill=MUDO, font=("Consolas", 8))
+                             fill=MUDO, font=tema.fn(8))
         if self.linha_zero and y0 < 0 < y1:
             self.create_line(px0, ey(0), px1, ey(0), fill=EIXO, width=2)
         for t in _ticks(x0, x1):
             self.create_text(ex(t), H - 16, anchor="n", text=self.fmt_x(t),
-                             fill=MUDO, font=("Consolas", 8))
+                             fill=MUDO, font=tema.fn(8))
         self.create_line(px0, py1, px1, py1, fill=EIXO)
 
         for i, (nome, cor, vals) in enumerate(self.series):
@@ -162,14 +165,14 @@ class GraficoLinhas(Base):
                 self.create_rectangle(lx, T - 16, lx + 9, T - 7, fill=cor,
                                       outline="")
                 self.create_text(lx + 14, T - 11, anchor="w", text=nome,
-                                 fill=TINTA2, font=("Segoe UI", 8))
+                                 fill=TINTA2, font=tema.f(8))
 
         self._cross = self.create_line(px0, py0, px0, py1, fill=MUDO,
                                        dash=(3, 3), state="hidden")
-        self._tip_bg = self.create_rectangle(0, 0, 0, 0, fill="#0d1117",
+        self._tip_bg = self.create_rectangle(0, 0, 0, 0, fill=tema.SUPERFICIE2,
                                              outline=EIXO, state="hidden")
         self._tip = self.create_text(0, 0, anchor="nw", text="", fill=TINTA,
-                                     font=("Consolas", 8), state="hidden")
+                                     font=tema.fn(8), state="hidden")
 
     def _limpar_hover(self):
         for item in ("_cross", "_tip_bg", "_tip"):
@@ -259,7 +262,7 @@ class MapaPista(Base):
 
         if self.titulo:
             self.create_text(10, 13, anchor="w", text=self.titulo, fill=TINTA,
-                             font=("Segoe UI", 10, "bold"))
+                             font=tema.ft(10))
 
         # asfalto estimado
         if self.corredor and self.corredor.get("borda_esq"):
@@ -271,7 +274,7 @@ class MapaPista(Base):
             for p in reversed(dire):
                 poly += [p[0], p[1]]
             if len(poly) >= 6:
-                self.create_polygon(*poly, fill="#2a3240", outline="#39424f")
+                self.create_polygon(*poly, fill="#2a3240", outline=tema.LINHA_FORTE)
             # Borda medida (pelos pneus ou por levantamento importado) num
             # traço claro; a estimada fica só como contorno do asfalto.
             fontes = self.corredor.get("fontes") or {}
@@ -309,10 +312,10 @@ class MapaPista(Base):
         passos = 30
         self.create_text(lx, ly - 12, anchor="w",
                          text="%s%s" % (num(v0, self.casas), self.unidade),
-                         fill=MUDO, font=("Consolas", 8))
+                         fill=MUDO, font=tema.fn(8))
         self.create_text(lx + lw, ly - 12, anchor="e",
                          text="%s%s" % (num(v1, self.casas), self.unidade),
-                         fill=MUDO, font=("Consolas", 8))
+                         fill=MUDO, font=tema.fn(8))
         for i in range(passos):
             cx = lx + lw * i / passos
             self.create_rectangle(cx, ly - 5, cx + lw / passos + 1, ly + 1,
@@ -356,12 +359,12 @@ class GraficoBarras(Base):
 
         if self.titulo:
             self.create_text(10, 14, anchor="w", text=self.titulo, fill=TINTA,
-                             font=("Segoe UI", 10, "bold"))
+                             font=tema.ft(10))
         for t in _ticks(v0, v1):
             yy = ey(t)
             self.create_line(px0, yy, px1, yy, fill=GRADE)
             self.create_text(px0 - 6, yy, anchor="e", text=num(t, self.casas),
-                             fill=MUDO, font=("Consolas", 8))
+                             fill=MUDO, font=tema.fn(8))
         larg = (px1 - px0) / max(1, len(self.valores))
         bw = max(5, larg - 6)
         base = ey(0)
@@ -373,7 +376,7 @@ class GraficoBarras(Base):
                                   outline="")
             self.create_text(x + bw / 2, H - 16, anchor="n",
                              text=self.rotulos[i], fill=MUDO,
-                             font=("Consolas", 8))
+                             font=tema.fn(8))
 
 
 class Tiles(tk.Frame):
@@ -389,14 +392,14 @@ class Tiles(tk.Frame):
             w.destroy()
         self._labels.clear()
         for i, (chave, rotulo, valor) in enumerate(itens):
-            cel = tk.Frame(self, bg=self._bg, highlightbackground=GRADE,
-                           highlightthickness=1, padx=12, pady=8)
+            cel = tk.Frame(self, bg=self._bg, highlightbackground=tema.LINHA,
+                           highlightthickness=1, padx=14, pady=10)
             cel.grid(row=i // 6, column=i % 6, sticky="nsew", padx=3, pady=3)
             self.grid_columnconfigure(i % 6, weight=1)
             tk.Label(cel, text=rotulo.upper(), bg=self._bg, fg=MUDO,
-                     font=("Segoe UI", 7, "bold")).pack(anchor="w")
+                     font=tema.f(8, "bold")).pack(anchor="w")
             lbl = tk.Label(cel, text=valor, bg=self._bg, fg=TINTA,
-                           font=("Consolas", 15, "bold"))
+                           font=tema.fd(19))
             lbl.pack(anchor="w")
             self._labels[chave] = lbl
 
@@ -449,7 +452,7 @@ class DiagramaGG(Base):
 
         if self.titulo:
             self.create_text(8, 14, anchor="w", text=self.titulo, fill=TINTA,
-                             font=("Segoe UI", 10, "bold"))
+                             font=tema.ft(10))
 
         # anéis de 1 G
         anel = 0.5
@@ -458,20 +461,20 @@ class DiagramaGG(Base):
             self.create_oval(cx - r, cy - r, cx + r, cy + r, outline=GRADE)
             self.create_text(cx + r - 2, cy - 7, anchor="e",
                              text="%.1fG" % anel, fill=MUDO,
-                             font=("Consolas", 7))
+                             font=tema.fn(7))
             anel += 0.5
         self.create_line(cx - cw / 2, cy, cx + cw / 2, cy, fill=EIXO)
         self.create_line(cx, T, cx, T + ch, fill=EIXO)
 
         # rótulos dos quadrantes: o que cada direção significa
         self.create_text(cx, T + 4, anchor="n", text="acelerando",
-                         fill=MUDO, font=("Segoe UI", 7))
+                         fill=MUDO, font=tema.f(7))
         self.create_text(cx, T + ch - 4, anchor="s", text="freando",
-                         fill=MUDO, font=("Segoe UI", 7))
+                         fill=MUDO, font=tema.f(7))
         self.create_text(L + 2, cy - 6, anchor="w", text="curva dir.",
-                         fill=MUDO, font=("Segoe UI", 7))
+                         fill=MUDO, font=tema.f(7))
         self.create_text(W - R - 2, cy - 6, anchor="e", text="curva esq.",
-                         fill=MUDO, font=("Segoe UI", 7))
+                         fill=MUDO, font=tema.f(7))
 
         # nuvem colorida pela velocidade
         vs = [v for _x, _y, v in self.pontos]
@@ -489,7 +492,7 @@ class DiagramaGG(Base):
                              outline=SERIE[1], dash=(4, 3))
         if self.legenda:
             self.create_text(W - R, H - 10, anchor="e", text=self.legenda,
-                             fill=MUDO, font=("Consolas", 8))
+                             fill=MUDO, font=tema.fn(8))
 
 
 class Histograma(Base):
@@ -525,12 +528,12 @@ class Histograma(Base):
 
         if self.titulo:
             self.create_text(8, 13, anchor="w", text=self.titulo, fill=TINTA,
-                             font=("Segoe UI", 10, "bold"))
+                             font=tema.ft(10))
         for t in _ticks(0, vmax, 4):
             yy = T + ph - (t / vmax) * ph
             self.create_line(L, yy, L + pw, yy, fill=GRADE)
             self.create_text(L - 6, yy, anchor="e", text=num(t, 0),
-                             fill=MUDO, font=("Consolas", 8))
+                             fill=MUDO, font=tema.fn(8))
         for i, v in enumerate(self.valores):
             x0 = L + i * larg + larg * 0.15
             x1 = L + (i + 1) * larg - larg * 0.15
@@ -549,7 +552,7 @@ class Histograma(Base):
             if n > 14 and i % 2:
                 continue
             self.create_text(L + (i + 0.5) * larg, T + ph + 6, anchor="n",
-                             text=rot, fill=MUDO, font=("Consolas", 8))
+                             text=rot, fill=MUDO, font=tema.fn(8))
         if self.rot_x:
             self.create_text(L + pw, H - 6, anchor="se", text=self.rot_x,
-                             fill=MUDO, font=("Segoe UI", 8))
+                             fill=MUDO, font=tema.f(8))

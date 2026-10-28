@@ -41,6 +41,7 @@ from gt7 import mapa
 from gt7 import protocol as proto
 from gt7 import report as rep
 from gt7 import session as ses
+from gt7 import tema
 from gt7 import tkcharts as tc
 from gt7 import tracks
 from gt7 import ui_report
@@ -55,17 +56,18 @@ PNEUS = ["Comfort Hard", "Comfort Medium", "Comfort Soft",
          "Intermediate", "Heavy Wet", "Dirt"]
 
 # --------------------------------------------------------------------------
-# aparencia
+# aparencia: cores e fontes vêm do tema (gt7/tema.py); os nomes curtos de
+# sempre continuam valendo aqui
 # --------------------------------------------------------------------------
-BG = "#15181d"
-PANEL = "#1e232b"
-PANEL2 = "#262c36"
-FG = "#e6e9ef"
-MUTED = "#8b93a1"
-RED = "#e8474b"
-GREEN = "#3ecf8e"
-YELLOW = "#f5a623"
-BLUE = "#4a9eff"
+BG = tema.FUNDO
+PANEL = tema.SUPERFICIE
+PANEL2 = tema.SUPERFICIE2
+FG = tema.TEXTO
+MUTED = tema.MUDO
+RED = tema.ERRO
+GREEN = tema.OK
+YELLOW = tema.AVISO
+BLUE = tema.ACENTO
 
 CONFIG_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "gt7_config.json")
 SESSION_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sessoes")
@@ -128,90 +130,143 @@ def format_value(field: proto.Field, value: Any) -> str:
 # widgets auxiliares
 # --------------------------------------------------------------------------
 class Bar(tk.Canvas):
-    """Barra horizontal simples desenhada em canvas.
+    """Barra fina: trilho, preenchimento e o valor à direita.
 
     A barra é esticada para ocupar o cartão (`pack(fill="x")`), então o
     desenho usa a largura REAL, atualizada a cada mudança de tamanho. Com a
     largura pedida na criação (380 px), 100% de acelerador enchia só 380 de
-    571 px na janela padrão — e perto da metade com ela maximizada.
+    571 px na janela padrão — e perto da metade com ela maximizada. Só mexe
+    no canvas quando o valor muda.
     """
 
+    LARGURA_VALOR = 48      # espaço do número à direita do trilho
+    ESPESSURA = 8
+
     def __init__(self, master, width=240, height=18, color=GREEN, maximum=100.0):
-        super().__init__(master, width=width, height=height, bg=PANEL2,
+        super().__init__(master, width=width, height=height, bg=PANEL,
                          highlightthickness=0, bd=0)
         self._cw, self._ch = width, height
         self._max = maximum
         self._frac = 0.0
+        self._ultimo = None
         self._color = color
-        self._rect = self.create_rectangle(0, 0, 0, height, fill=color, width=0)
-        self._text = self.create_text(width - 6, height // 2, anchor="e",
-                                      fill=FG, font=("Consolas", 9), text="")
+        self._trilho = self.create_rectangle(0, 0, 0, 0, fill=PANEL2, width=0)
+        self._rect = self.create_rectangle(0, 0, 0, 0, fill=color, width=0)
+        self._text = self.create_text(width, height // 2, anchor="e",
+                                      fill=tema.TEXTO2, font=tema.fn(9), text="")
+        self._desenhar()
         self.bind("<Configure>", self._redimensionar)
+
+    def _trilho_xy(self):
+        y0 = (self._ch - self.ESPESSURA) / 2.0
+        return 0, y0, max(1, self._cw - self.LARGURA_VALOR), y0 + self.ESPESSURA
+
+    def _desenhar(self) -> None:
+        x0, y0, x1, y1 = self._trilho_xy()
+        self.coords(self._trilho, x0, y0, x1, y1)
+        self.coords(self._rect, x0, y0, x0 + (x1 - x0) * self._frac, y1)
+        self.coords(self._text, self._cw, self._ch // 2)
 
     def _redimensionar(self, ev) -> None:
         self._cw, self._ch = ev.width, ev.height
-        self.coords(self._text, self._cw - 6, self._ch // 2)
-        self.coords(self._rect, 0, 0, self._cw * self._frac, self._ch)
+        self._desenhar()
 
     def set(self, value: float, text: Optional[str] = None, color: Optional[str] = None):
         frac = 0.0 if self._max <= 0 else max(0.0, min(1.0, value / self._max))
+        texto = text if text is not None else "%.0f" % value
+        if (frac, texto, color) == self._ultimo:
+            return
+        self._ultimo = (frac, texto, color)
         self._frac = frac
-        self.coords(self._rect, 0, 0, self._cw * frac, self._ch)
+        x0, y0, x1, y1 = self._trilho_xy()
+        self.coords(self._rect, x0, y0, x0 + (x1 - x0) * frac, y1)
         if color and color != self._color:
             self._color = color
             self.itemconfigure(self._rect, fill=color)
-        self.itemconfigure(self._text, text=text if text is not None else "%.0f" % value)
+        self.itemconfigure(self._text, text=texto)
 
 
 class RpmBar(tk.Canvas):
-    """Barra de RPM com zona de alerta e limitador. Como a `Bar`, desenha
-    com a largura real (era 520 px fixos numa barra de 641)."""
+    """Conta-giros em segmentos, como as luzes de troca de marcha: verde
+    até o alerta, âmbar até o limitador, vermelho depois; a faixa de alerta
+    apagada fica num vermelho escuro. Desenha com a largura real (era 520 px
+    fixos numa barra de 641) e só repinta os segmentos que mudam."""
 
-    def __init__(self, master, width=520, height=28):
-        super().__init__(master, width=width, height=height, bg=PANEL2,
+    LARGURA_VALOR = 104
+
+    def __init__(self, master, width=520, height=24):
+        super().__init__(master, width=width, height=height, bg=PANEL,
                          highlightthickness=0, bd=0)
         self._cw, self._ch = width, height
         self._ultimo = (0.0, 0, 0)
-        self._zone = self.create_rectangle(0, 0, 0, height, fill="#3a2a2a", width=0)
-        self._bar = self.create_rectangle(0, 0, 0, height, fill=GREEN, width=0)
-        self._text = self.create_text(width // 2, height // 2, fill=FG,
-                                      font=("Consolas", 11, "bold"), text="0 rpm")
+        self._segs: list = []
+        self._cores: list = []
+        self._texto_atual = ""
+        self._text = self.create_text(width, height // 2, anchor="e", fill=FG,
+                                      font=tema.fn(11, "bold"), text="0 rpm")
+        self._criar_segmentos()
         self.bind("<Configure>", self._redimensionar)
+
+    def _criar_segmentos(self) -> None:
+        for sid in self._segs:
+            self.delete(sid)
+        util = max(60, self._cw - self.LARGURA_VALOR)
+        n = max(12, int(util // 11))
+        passo = util / float(n)
+        self._segs = [self.create_rectangle(i * passo, 4, i * passo + passo - 3,
+                                            self._ch - 4, fill=PANEL2, width=0)
+                      for i in range(n)]
+        self._cores = [PANEL2] * n
 
     def _redimensionar(self, ev) -> None:
         self._cw, self._ch = ev.width, ev.height
-        self.coords(self._text, self._cw // 2, self._ch // 2)
+        self.coords(self._text, self._cw, self._ch // 2)
+        self._criar_segmentos()
         self.set(*self._ultimo)
 
     def set(self, rpm: float, alert_min: int, alert_max: int):
         self._ultimo = (rpm, alert_min, alert_max)
         top = max(float(alert_max or 0), rpm, 1000.0) * 1.05
-        if alert_min:
-            x0 = self._cw * alert_min / top
-            self.coords(self._zone, x0, 0, self._cw, self._ch)
-        frac = max(0.0, min(1.0, rpm / top))
-        color = GREEN
-        if alert_max and rpm >= alert_max:
-            color = RED
-        elif alert_min and rpm >= alert_min:
-            color = YELLOW
-        self.coords(self._bar, 0, 0, self._cw * frac, self._ch)
-        self.itemconfigure(self._bar, fill=color)
-        self.itemconfigure(self._text, text="%.0f rpm" % rpm)
+        n = len(self._segs)
+        acesos = int(round(n * max(0.0, min(1.0, rpm / top))))
+        for i in range(n):
+            rpm_i = (i + 0.5) / n * top
+            alerta = bool(alert_min) and rpm_i >= alert_min
+            if i < acesos:
+                if alert_max and rpm_i >= alert_max:
+                    cor = RED
+                elif alerta:
+                    cor = YELLOW
+                else:
+                    cor = GREEN
+            else:
+                cor = tema.ZONA_ALERTA if alerta else PANEL2
+            if self._cores[i] != cor:
+                self._cores[i] = cor
+                self.itemconfigure(self._segs[i], fill=cor)
+        texto = "%.0f rpm" % rpm
+        if texto != self._texto_atual:
+            self._texto_atual = texto
+            self.itemconfigure(self._text, text=texto)
 
 
 class Led(tk.Canvas):
-    """Indicador redondo on/off para as flags."""
+    """Indicador redondo on/off para as flags (bolinha suavizada)."""
 
     def __init__(self, master, label: str):
-        super().__init__(master, width=185, height=20, bg=PANEL,
+        super().__init__(master, width=196, height=22, bg=PANEL,
                          highlightthickness=0, bd=0)
-        self._dot = self.create_oval(3, 5, 13, 15, fill="#39414f", width=0)
-        self.create_text(20, 10, anchor="w", fill=MUTED, text=label,
-                         font=("Segoe UI", 9))
+        self._estado = None
+        self._dot = self.create_image(8, 11, image=tema.ponto(self, tema.LINHA_FORTE))
+        self.create_text(20, 11, anchor="w", fill=MUTED, text=label,
+                         font=tema.f(9))
 
     def set(self, on: bool, color: str = GREEN):
-        self.itemconfigure(self._dot, fill=color if on else "#39414f")
+        if (on, color) == self._estado:
+            return
+        self._estado = (on, color)
+        self.itemconfigure(self._dot, image=tema.ponto(
+            self, color if on else tema.LINHA_FORTE))
 
 
 # --------------------------------------------------------------------------
@@ -221,9 +276,11 @@ class App(tk.Tk):
     def __init__(self, ip: str = "", ptype: str = "auto"):
         super().__init__()
         self.title("GT7 Telemetria %s - Monitor de Validação" % __version__)
-        self.geometry("1180x820")
+        self.geometry("1240x840")
         self.minsize(1000, 700)
         self.configure(bg=BG)
+        # textos do Painel: só reescreve o que mudou (ver `_txt`)
+        self._textos: Dict[Any, Any] = {}
 
         cfg = load_config()
         self.var_ip = tk.StringVar(value=ip or cfg.get("ip", ""))
@@ -264,96 +321,51 @@ class App(tk.Tk):
 
     # ---------------------------------------------------------------- estilo
     def _build_style(self):
-        st = ttk.Style(self)
-        try:
-            st.theme_use("clam")
-        except tk.TclError:
-            pass
-        st.configure(".", background=BG, foreground=FG, fieldbackground=PANEL2,
-                     bordercolor=PANEL2, font=("Segoe UI", 9))
-        st.configure("TFrame", background=BG)
-        st.configure("Panel.TFrame", background=PANEL)
-        st.configure("TLabel", background=BG, foreground=FG)
-        st.configure("Panel.TLabel", background=PANEL, foreground=FG)
-        st.configure("Muted.TLabel", background=PANEL, foreground=MUTED)
-        st.configure("Title.TLabel", background=PANEL, foreground=MUTED,
-                     font=("Segoe UI", 9, "bold"))
-        st.configure("Big.TLabel", background=PANEL, foreground=FG,
-                     font=("Consolas", 40, "bold"))
-        st.configure("Gear.TLabel", background=PANEL, foreground=BLUE,
-                     font=("Consolas", 40, "bold"))
-        st.configure("Value.TLabel", background=PANEL, foreground=FG,
-                     font=("Consolas", 11))
-        st.configure("Car.TLabel", background=PANEL, foreground=YELLOW,
-                     font=("Segoe UI", 12, "bold"))
-        st.configure("TButton", background=PANEL2, foreground=FG, borderwidth=0,
-                     padding=6)
-        st.map("TButton", background=[("active", "#333b47")])
-        st.configure("TCheckbutton", background=BG, foreground=FG)
-        st.configure("TNotebook", background=BG, borderwidth=0)
-        st.configure("TNotebook.Tab", background=PANEL, foreground=MUTED,
-                     padding=(16, 7), borderwidth=0)
-        st.map("TNotebook.Tab", background=[("selected", PANEL2)],
-               foreground=[("selected", FG)])
-        st.configure("Treeview", background=PANEL, fieldbackground=PANEL,
-                     foreground=FG, rowheight=20, borderwidth=0,
-                     font=("Consolas", 9))
-        st.configure("Treeview.Heading", background=PANEL2, foreground=MUTED,
-                     borderwidth=0, font=("Segoe UI", 9, "bold"))
-        st.map("Treeview", background=[("selected", "#334155")])
-        st.configure("TEntry", fieldbackground=PANEL2, foreground=FG,
-                     insertcolor=FG, borderwidth=0)
-        st.configure("TCombobox", fieldbackground=PANEL2, background=PANEL2,
-                     foreground=FG, arrowcolor=FG, borderwidth=0)
-        st.map("TCombobox",
-               fieldbackground=[("readonly", PANEL2)],
-               foreground=[("readonly", FG)],
-               selectbackground=[("readonly", PANEL2)],
-               selectforeground=[("readonly", FG)])
-        self.option_add("*TCombobox*Listbox.background", PANEL2)
-        self.option_add("*TCombobox*Listbox.foreground", FG)
-        self.option_add("*TCombobox*Listbox.selectBackground", BLUE)
+        tema.aplicar(self)
 
     # --------------------------------------------------------------- topbar
     def _build_topbar(self):
-        bar = ttk.Frame(self, padding=(10, 8))
+        bar = ttk.Frame(self, padding=(16, 12, 16, 8))
         bar.pack(fill="x")
 
-        ttk.Label(bar, text="IP do PlayStation:").pack(side="left")
-        ent = ttk.Entry(bar, textvariable=self.var_ip, width=18)
+        ttk.Label(bar, text="GT7 Telemetria", style="Marca.TLabel").pack(side="left")
+        ttk.Label(bar, text=__version__, style="Versao.TLabel").pack(
+            side="left", padx=(6, 24), pady=(3, 0))
+        ttk.Label(bar, text="IP do PlayStation:", style="Mudo.TLabel").pack(side="left")
+        ent = ttk.Entry(bar, textvariable=self.var_ip, width=16)
         ent.pack(side="left", padx=(6, 14))
         ent.bind("<Return>", lambda _e: self._toggle_connection())
 
-        ttk.Label(bar, text="Pacote:").pack(side="left")
+        ttk.Label(bar, text="Pacote:", style="Mudo.TLabel").pack(side="left")
         cb = ttk.Combobox(bar, textvariable=self.var_type, width=6, state="readonly",
                           values=["auto", "A", "B", "~", "C"])
         cb.pack(side="left", padx=(6, 14))
         cb.bind("<<ComboboxSelected>>", self._trocar_tipo)
 
-        self.btn_conn = ttk.Button(bar, text="Conectar", command=self._toggle_connection)
+        self.btn_conn = ttk.Button(bar, text="Conectar", style="Accent.TButton",
+                                   command=self._toggle_connection)
         self.btn_conn.pack(side="left")
 
         ttk.Checkbutton(bar, text="Congelar tela", variable=self.var_freeze).pack(
-            side="left", padx=(16, 0))
+            side="left", padx=(20, 0))
         ttk.Checkbutton(bar, text="Gravar CSV", variable=self.var_record,
-                        command=self._toggle_record).pack(side="left", padx=(10, 0))
+                        command=self._toggle_record).pack(side="left", padx=(14, 0))
 
-        self.lbl_state = ttk.Label(bar, text="● parado", foreground=MUTED,
-                                   font=("Segoe UI", 10, "bold"))
+        self.lbl_state = ttk.Label(bar, text="● parado", style="Estado.TLabel")
         self.lbl_state.pack(side="right")
 
     # ------------------------------------------------------------- notebook
     def _build_notebook(self):
         nb = ttk.Notebook(self)
-        nb.pack(fill="both", expand=True, padx=10, pady=(0, 6))
-        self.tab_dash = ttk.Frame(nb, padding=8)
-        self.tab_sessao = ttk.Frame(nb, padding=8)
-        self.tab_rel = ttk.Frame(nb, padding=8)
-        self.tab_voltas = ttk.Frame(nb, padding=8)
-        self.tab_comp = ttk.Frame(nb, padding=8)
-        self.tab_estr = ttk.Frame(nb, padding=8)
-        self.tab_all = ttk.Frame(nb, padding=8)
-        self.tab_raw = ttk.Frame(nb, padding=8)
+        nb.pack(fill="both", expand=True, padx=16, pady=(0, 4))
+        self.tab_dash = ttk.Frame(nb, padding=(0, 12, 0, 0))
+        self.tab_sessao = ttk.Frame(nb, padding=(0, 12, 0, 0))
+        self.tab_rel = ttk.Frame(nb, padding=(0, 10, 0, 0))
+        self.tab_voltas = ttk.Frame(nb, padding=(0, 10, 0, 0))
+        self.tab_comp = ttk.Frame(nb, padding=(0, 10, 0, 0))
+        self.tab_estr = ttk.Frame(nb, padding=(0, 10, 0, 0))
+        self.tab_all = ttk.Frame(nb, padding=(0, 12, 0, 0))
+        self.tab_raw = ttk.Frame(nb, padding=(0, 12, 0, 0))
         nb.add(self.tab_dash, text="Painel")
         nb.add(self.tab_sessao, text="Sessão")
         nb.add(self.tab_rel, text="Relatório")
@@ -387,9 +399,9 @@ class App(tk.Tk):
         self._build_raw(self.tab_raw)
 
     def _card(self, master, title: str) -> ttk.Frame:
-        outer = ttk.Frame(master, style="Panel.TFrame", padding=10)
+        outer = ttk.Frame(master, style="Card.TFrame", padding=(14, 12))
         ttk.Label(outer, text=title.upper(), style="Title.TLabel").pack(anchor="w",
-                                                                       pady=(0, 6))
+                                                                       pady=(0, 8))
         return outer
 
     def _build_dashboard(self, root):
@@ -399,21 +411,21 @@ class App(tk.Tk):
 
         # --- velocidade / marcha -------------------------------------------
         speed_card = self._card(root, "Velocidade e marcha")
-        speed_card.grid(row=0, column=0, sticky="nsew", padx=(0, 8), pady=(0, 8))
+        speed_card.grid(row=0, column=0, sticky="nsew", padx=(0, 10), pady=(0, 10))
         row = ttk.Frame(speed_card, style="Panel.TFrame")
         row.pack(fill="x")
 
         self.lbl_speed = ttk.Label(row, text="0", style="Big.TLabel")
         self.lbl_speed.pack(side="left")
         ttk.Label(row, text=" km/h", style="Muted.TLabel").pack(side="left",
-                                                               pady=(24, 0))
+                                                               pady=(26, 0))
         self.lbl_gear = ttk.Label(row, text="N", style="Gear.TLabel")
         self.lbl_gear.pack(side="right", padx=(0, 10))
         ttk.Label(row, text="marcha  ", style="Muted.TLabel").pack(side="right",
-                                                                  pady=(24, 0))
+                                                                  pady=(26, 0))
 
         self.rpm_bar = RpmBar(speed_card)
-        self.rpm_bar.pack(fill="x", pady=(8, 4))
+        self.rpm_bar.pack(fill="x", pady=(10, 4))
         self.lbl_rpm_info = ttk.Label(speed_card, text="", style="Muted.TLabel")
         self.lbl_rpm_info.pack(anchor="w")
 
@@ -421,7 +433,7 @@ class App(tk.Tk):
                                    ("Freio", "bar_brk", RED),
                                    ("Embreagem", "bar_clu", BLUE)):
             line = ttk.Frame(speed_card, style="Panel.TFrame")
-            line.pack(fill="x", pady=2)
+            line.pack(fill="x", pady=3)
             ttk.Label(line, text=label, style="Muted.TLabel", width=11).pack(side="left")
             bar = Bar(line, width=380, color=color)
             bar.pack(side="left", fill="x", expand=True)
@@ -429,21 +441,21 @@ class App(tk.Tk):
 
         # --- corrida --------------------------------------------------------
         race_card = self._card(root, "Corrida")
-        race_card.grid(row=0, column=1, sticky="nsew", pady=(0, 8))
+        race_card.grid(row=0, column=1, sticky="nsew", pady=(0, 10))
         self.race_labels = {}
         for key, text in (("lap", "Volta"), ("cur", "Volta atual"),
                           ("last", "Última volta"), ("best", "Melhor volta"),
                           ("pos", "Posição"), ("tod", "Hora na pista")):
             line = ttk.Frame(race_card, style="Panel.TFrame")
-            line.pack(fill="x", pady=1)
+            line.pack(fill="x", pady=2)
             ttk.Label(line, text=text, style="Muted.TLabel", width=13).pack(side="left")
-            lbl = ttk.Label(line, text="-", style="Value.TLabel")
+            lbl = ttk.Label(line, text="-", style="Value.TLabel", width=16)
             lbl.pack(side="left")
             self.race_labels[key] = lbl
 
         # --- motor ----------------------------------------------------------
         eng_card = self._card(root, "Motor e combustível")
-        eng_card.grid(row=1, column=0, sticky="nsew", padx=(0, 8), pady=(0, 8))
+        eng_card.grid(row=1, column=0, sticky="nsew", padx=(0, 10), pady=(0, 10))
         grid = ttk.Frame(eng_card, style="Panel.TFrame")
         grid.pack(fill="x")
         self.eng_labels = {}
@@ -454,9 +466,9 @@ class App(tk.Tk):
         for i, (key, text) in enumerate(items):
             r, c = divmod(i, 2)
             cell = ttk.Frame(grid, style="Panel.TFrame")
-            cell.grid(row=r, column=c, sticky="w", padx=(0, 24), pady=1)
+            cell.grid(row=r, column=c, sticky="w", padx=(0, 24), pady=2)
             ttk.Label(cell, text=text, style="Muted.TLabel", width=13).pack(side="left")
-            lbl = ttk.Label(cell, text="-", style="Value.TLabel")
+            lbl = ttk.Label(cell, text="-", style="Value.TLabel", width=24)
             lbl.pack(side="left")
             self.eng_labels[key] = lbl
 
@@ -468,7 +480,7 @@ class App(tk.Tk):
 
         # --- flags ----------------------------------------------------------
         flag_card = self._card(root, "Flags do simulador")
-        flag_card.grid(row=1, column=1, sticky="nsew", pady=(0, 8))
+        flag_card.grid(row=1, column=1, sticky="nsew", pady=(0, 10))
         fg = ttk.Frame(flag_card, style="Panel.TFrame")
         fg.pack(fill="both", expand=True)
         self.leds = {}
@@ -486,18 +498,19 @@ class App(tk.Tk):
                    "Susp. (mm)", "Raio (m)", "Piso")
         for c, h in enumerate(headers):
             ttk.Label(tg, text=h, style="Title.TLabel").grid(row=0, column=c,
-                                                             padx=10, pady=(0, 4),
+                                                             padx=10, pady=(0, 6),
                                                              sticky="w")
         self.tyre_labels = {}
         names = (("fl", "Diant. esquerdo"), ("fr", "Diant. direito"),
                  ("rl", "Tras. esquerdo"), ("rr", "Tras. direito"))
         for r, (key, label) in enumerate(names, start=1):
             ttk.Label(tg, text=label, style="Muted.TLabel").grid(row=r, column=0,
-                                                                padx=10, sticky="w")
+                                                                padx=10, pady=2,
+                                                                sticky="w")
             self.tyre_labels[key] = []
             for c in range(1, len(headers)):
-                lbl = ttk.Label(tg, text="-", style="Value.TLabel")
-                lbl.grid(row=r, column=c, padx=10, sticky="w")
+                lbl = ttk.Label(tg, text="-", style="Value.TLabel", width=9)
+                lbl.grid(row=r, column=c, padx=10, pady=2, sticky="w")
                 self.tyre_labels[key].append(lbl)
 
     # ---------------------------------------------------------------- sessão
@@ -527,31 +540,36 @@ class App(tk.Tk):
                        "bordas, para medir os limites da pista.").grid(row=1, column=2, columnspan=4,
                                           sticky="w", pady=(6, 0))
 
+        # Dois grupos: o que mexe na sessão, e o que analisa pista e pneus.
+        # Numa fileira só, os 12 botões passavam da janela no tamanho mínimo.
         botoes = ttk.Frame(root)
-        botoes.pack(fill="x", pady=(0, 8))
-        self.btn_sessao = ttk.Button(botoes, text="Abrir sessão",
+        botoes.pack(fill="x", pady=(4, 6))
+        ttk.Label(botoes, text="SESSÃO", style="Mudo.TLabel", width=14,
+                  font=tema.f(8, "bold")).pack(side="left")
+        self.btn_sessao = ttk.Button(botoes, text="Abrir sessão", style="Accent.TButton",
                                      command=self._toggle_sessao)
         self.btn_sessao.pack(side="left")
-        ttk.Button(botoes, text="Pneus / stints...",
-                   command=self._abrir_stints).pack(side="left", padx=(8, 0))
-        ttk.Button(botoes, text="Abrir sessão salva...",
-                   command=self._abrir_sessao_salva).pack(side="left", padx=6)
-        ttk.Button(botoes, text="Importar...",
-                   command=self._importar_sessao).pack(side="left")
-        ttk.Button(botoes, text="Exportar...",
-                   command=self._exportar_sessao).pack(side="left", padx=6)
-        ttk.Button(botoes, text="Salvar CSV...",
-                   command=self._salvar_csv).pack(side="left", padx=(0, 6))
-        ttk.Button(botoes, text="Relatório em HTML",
-                   command=self._gerar_relatorio).pack(side="left")
-        ttk.Button(botoes, text="Mapa da pista...",
-                   command=self._abrir_mapa).pack(side="left", padx=(6, 0))
-        ttk.Button(botoes, text="Limites da comunidade",
-                   command=self._importar_limites).pack(side="left", padx=6)
+        for texto, cmd in (("Abrir sessão salva...", self._abrir_sessao_salva),
+                           ("Importar...", self._importar_sessao),
+                           ("Exportar...", self._exportar_sessao),
+                           ("Salvar CSV...", self._salvar_csv),
+                           ("Relatório em HTML", self._gerar_relatorio)):
+            ttk.Button(botoes, text=texto, command=cmd).pack(side="left", padx=(6, 0))
         ttk.Button(botoes, text="Excluir todas",
                    command=lambda: self._marcar_todas(False)).pack(side="right")
         ttk.Button(botoes, text="Incluir todas",
                    command=lambda: self._marcar_todas(True)).pack(side="right", padx=6)
+
+        botoes2 = ttk.Frame(root)
+        botoes2.pack(fill="x", pady=(0, 10))
+        ttk.Label(botoes2, text="PISTA E PNEUS", style="Mudo.TLabel", width=14,
+                  font=tema.f(8, "bold")).pack(side="left")
+        for i, (texto, cmd) in enumerate((
+                ("Pneus / stints...", self._abrir_stints),
+                ("Mapa da pista...", self._abrir_mapa),
+                ("Limites da comunidade", self._importar_limites))):
+            ttk.Button(botoes2, text=texto, command=cmd).pack(
+                side="left", padx=(0 if i == 0 else 6, 0))
 
         self.lbl_sessao = ttk.Label(
             root, foreground=MUTED,
@@ -581,15 +599,13 @@ class App(tk.Tk):
         self.tree_voltas.bind("<Double-1>", self._toggle_inclusao)
         self.tree_voltas.bind("<space>", self._toggle_inclusao)
         self.tree_voltas.bind("<Button-3>", self._menu_volta)
-        self.menu_volta = tk.Menu(self, tearoff=0, bg=PANEL, fg=FG,
-                                  activebackground=BLUE)
+        self.menu_volta = tema.menu(self)
         for chave, rotulo in ses.FLAGS_VOLTA.items():
             self.menu_volta.add_command(
                 label="Marcar: " + rotulo,
                 command=lambda c=chave: self._marcar_volta(c))
         self.menu_volta.add_separator()
-        sub = tk.Menu(self.menu_volta, tearoff=0, bg=PANEL, fg=FG,
-                      activebackground=BLUE)
+        sub = tema.menu(self.menu_volta)
         for nome in PNEUS:
             sub.add_command(label=nome,
                             command=lambda p=nome: self._marcar_pneu(p))
@@ -788,7 +804,7 @@ class App(tk.Tk):
         jan.title("Mapa da pista — %s" % pista)
         jan.configure(bg=BG)
         jan.geometry("980x780")
-        ttk.Label(jan, text=pista, font=("Segoe UI", 11, "bold")).pack(
+        ttk.Label(jan, text=pista, font=tema.ft(13)).pack(
             anchor="w", padx=14, pady=(12, 2))
         texto = ttk.Label(jan, foreground=MUTED, wraplength=940, justify="left")
         texto.pack(anchor="w", padx=14, pady=(0, 8))
@@ -1137,7 +1153,7 @@ class App(tk.Tk):
         jan.transient(self)
         jan.resizable(False, False)
         ttk.Label(jan, text="O que salvar em CSV?",
-                  font=("Segoe UI", 10, "bold")).pack(anchor="w", padx=14,
+                  font=tema.ft(11)).pack(anchor="w", padx=14,
                                                      pady=(12, 8))
 
         def escolher(valor):
@@ -1294,7 +1310,7 @@ class App(tk.Tk):
         cab = "%s · %s" % (self.sessao.car_name or "carro não identificado",
                            self.sessao.pista or self.sessao.pista_auto
                            or "pista não identificada")
-        ttk.Label(jan, text=cab, font=("Segoe UI", 11, "bold")).pack(
+        ttk.Label(jan, text=cab, font=tema.ft(13)).pack(
             anchor="w", padx=14, pady=(12, 2))
         ttk.Label(jan, foreground=MUTED, wraplength=840, justify="left",
                   text="Stints achados pela queda de temperatura dos pneus e "
@@ -1473,9 +1489,10 @@ class App(tk.Tk):
         janela.title("Abrir sessão salva")
         janela.configure(bg=BG)
         janela.geometry("620x340")
-        lista = tk.Listbox(janela, bg=PANEL, fg=FG, selectbackground=BLUE,
+        lista = tk.Listbox(janela, bg=PANEL, fg=FG, selectbackground=tema.ACENTO_FUNDO,
+                           selectforeground=FG, activestyle="none",
                            borderwidth=0, highlightthickness=0,
-                           font=("Consolas", 10))
+                           font=tema.fn(10))
         lista.pack(fill="both", expand=True, padx=10, pady=10)
         for s in sessoes:
             lista.insert("end", "%s · %s · %s · %d voltas"
@@ -1525,31 +1542,33 @@ class App(tk.Tk):
         self.tree.configure(yscrollcommand=vs.set)
         self.tree.pack(side="left", fill="both", expand=True)
         vs.pack(side="right", fill="y")
-        self.tree.tag_configure("group", background=PANEL2, foreground=YELLOW)
+        self.tree.tag_configure("group", background=PANEL2, foreground=tema.TEXTO2,
+                                font=tema.f(9, "bold"))
         self.tree.tag_configure("derived", foreground=BLUE)
 
     def _build_raw(self, root):
         info = ttk.Frame(root)
         info.pack(fill="x", pady=(0, 6))
         self.lbl_raw_info = ttk.Label(info, text="", foreground=MUTED,
-                                      font=("Consolas", 9))
+                                      font=tema.fn(9))
         self.lbl_raw_info.pack(side="left")
-        self.txt_raw = tk.Text(root, bg=PANEL, fg=FG, insertbackground=FG,
-                               font=("Consolas", 9), borderwidth=0,
-                               highlightthickness=0, wrap="none")
+        self.txt_raw = tk.Text(root, bg=PANEL, fg=tema.TEXTO2, insertbackground=FG,
+                               font=tema.fn(9), borderwidth=0, padx=12, pady=10,
+                               highlightthickness=0, wrap="none",
+                               selectbackground=tema.ACENTO_FUNDO)
         vs = ttk.Scrollbar(root, orient="vertical", command=self.txt_raw.yview)
         self.txt_raw.configure(yscrollcommand=vs.set)
         self.txt_raw.pack(side="left", fill="both", expand=True)
         vs.pack(side="right", fill="y")
 
     def _build_statusbar(self):
-        bar = ttk.Frame(self, padding=(10, 4))
+        ttk.Separator(self).pack(fill="x")
+        bar = ttk.Frame(self, padding=(16, 6))
         bar.pack(fill="x")
-        self.lbl_status = ttk.Label(bar, text="Pronto.", foreground=MUTED,
-                                    font=("Consolas", 9))
+        self.lbl_status = ttk.Label(bar, text="Pronto.", style="Status.TLabel")
         self.lbl_status.pack(side="left")
         self.lbl_backend = ttk.Label(
-            bar, foreground=MUTED, font=("Consolas", 9),
+            bar, style="Status.TLabel",
             text="Salsa20: %s  |  UDP %d/%d  |  %d carros na base"
                  % (proto.SALSA20_BACKEND, proto.TELEMETRY_PORT, proto.HEARTBEAT_PORT,
                     cars.count()))
@@ -1572,8 +1591,10 @@ class App(tk.Tk):
         rod = ttk.Frame(jan, padding=(8, 6))
         rod.pack(side="bottom", fill="x")
 
-        txt = tk.Text(jan, bg=PANEL, fg=FG, insertbackground=FG,
-                      font=("Consolas", 9), wrap="none", relief="flat")
+        txt = tk.Text(jan, bg=PANEL, fg=tema.TEXTO2, insertbackground=FG,
+                      font=tema.fn(9), wrap="none", relief="flat", borderwidth=0,
+                      highlightthickness=0, padx=12, pady=10,
+                      selectbackground=tema.ACENTO_FUNDO)
         rol = ttk.Scrollbar(jan, orient="vertical", command=txt.yview)
         txt.configure(yscrollcommand=rol.set)
         rol.pack(side="right", fill="y")
@@ -1752,51 +1773,75 @@ class App(tk.Tk):
         if not data or self.var_freeze.get():
             return
 
-        self._update_dashboard(data)
-        self._update_tree(data)
-        now = time.monotonic()
-        if now - self._last_raw_update > 0.5:
-            self._last_raw_update = now
-            self._update_raw(snap)
+        # Só a aba que está na tela. O Painel custava 22 ms por atualização,
+        # 20 vezes por segundo, mesmo escondido atrás de outra aba.
+        aba = self._aba_visivel()
+        if aba == "Painel":
+            self._update_dashboard(data)
+        elif aba == "Todos os campos":
+            self._update_tree(data)
+        elif aba == "Bruto / hex":
+            now = time.monotonic()
+            if now - self._last_raw_update > 0.5:
+                self._last_raw_update = now
+                self._update_raw(snap)
+
+    def _aba_visivel(self) -> str:
+        try:
+            return self.nb.tab(self.nb.select(), "text")
+        except tk.TclError:
+            return ""
+
+    def _txt(self, w, texto: str, cor: Optional[str] = None) -> None:
+        """Reescreve o rótulo só quando o texto (ou a cor) muda: refazer 45
+        rótulos a cada atualização era o que pesava no Painel. Só para os
+        rótulos que nada mais escreve (os do Painel)."""
+        chave = (texto, cor)
+        if self._textos.get(w) == chave:
+            return
+        self._textos[w] = chave
+        if cor is None:
+            w.configure(text=texto)
+        else:
+            w.configure(text=texto, foreground=cor)
 
     def _update_dashboard(self, d: Dict[str, Any]):
-        self.lbl_speed.configure(text="%.0f" % d["speed_kmh"])
+        t = self._txt
+        t(self.lbl_speed, "%.0f" % d["speed_kmh"])
         gear = d["current_gear"]
-        self.lbl_gear.configure(text="N" if gear == 0 else ("R" if gear == 15 else str(gear)))
+        t(self.lbl_gear, "N" if gear == 0 else ("R" if gear == 15 else str(gear)))
         self.rpm_bar.set(d["engine_rpm"], d["rpm_alert_min"], d["rpm_alert_max"])
-        self.lbl_rpm_info.configure(
-            text="alerta %d rpm · limitador %d rpm · marcha sugerida %s · "
-                 "vel. máx. calculada %d km/h"
-                 % (d["rpm_alert_min"], d["rpm_alert_max"],
-                    "-" if d["suggested_gear"] in (0, 15) else d["suggested_gear"],
-                    d["calc_max_speed"]))
+        t(self.lbl_rpm_info,
+          "alerta %d rpm · limitador %d rpm · marcha sugerida %s · "
+          "vel. máx. calculada %d km/h"
+          % (d["rpm_alert_min"], d["rpm_alert_max"],
+             "-" if d["suggested_gear"] in (0, 15) else d["suggested_gear"],
+             d["calc_max_speed"]))
 
         self.bar_thr.set(d["throttle_pct"], "%.0f%%" % d["throttle_pct"])
         self.bar_brk.set(d["brake_pct"], "%.0f%%" % d["brake_pct"])
         self.bar_clu.set(d["clutch"] * 100, "%.0f%%" % (d["clutch"] * 100))
 
-        self.race_labels["lap"].configure(
-            text="%d / %s" % (d["lap_count"],
-                              d["total_laps"] if d["total_laps"] > 0 else "-"))
-        self.race_labels["cur"].configure(text=d.get("current_lap_str", "n/d (pacote C)"))
-        self.race_labels["last"].configure(text=d["last_lap_str"])
-        self.race_labels["best"].configure(text=d["best_lap_str"])
-        self.race_labels["pos"].configure(
-            text="%s / %s" % (d["race_start_position"], d["pre_race_num_cars"]))
-        self.race_labels["tod"].configure(text=d["time_of_day_str"])
+        r = self.race_labels
+        t(r["lap"], "%d / %s" % (d["lap_count"],
+                                 d["total_laps"] if d["total_laps"] > 0 else "-"))
+        t(r["cur"], d.get("current_lap_str", "n/d (pacote C)"))
+        t(r["last"], d["last_lap_str"])
+        t(r["best"], d["best_lap_str"])
+        t(r["pos"], "%s / %s" % (d["race_start_position"], d["pre_race_num_cars"]))
+        t(r["tod"], d["time_of_day_str"])
 
-        self.eng_labels["fuel"].configure(
-            text="%.1f L de %.0f L (%.0f%%)" % (d["fuel_level"], d["fuel_capacity"],
-                                                d["fuel_pct"]))
-        self.eng_labels["boost"].configure(text="%.1f kPa" % d["boost_kpa"])
-        self.eng_labels["oilp"].configure(text="%.2f bar" % d["oil_pressure"])
-        self.eng_labels["oilt"].configure(text="%.1f °C" % d["oil_temp"])
-        self.eng_labels["watt"].configure(text="%.1f °C" % d["water_temp"])
-        self.eng_labels["ride"].configure(text="%.1f mm" % d["ride_height_mm"])
-        self.eng_labels["power"].configure(text=d["powertrain"])
-        self.eng_labels["car"].configure(text=d["car_name"])
-        self.eng_labels["cat"].configure(
-            text="%s (id %d)" % (d.get("car_category_str", "-") or "-", d["car_code"]))
+        e = self.eng_labels
+        t(e["fuel"], "%.1f L de %.0f L (%.0f%%)" % (d["fuel_level"], d["fuel_capacity"],
+                                                    d["fuel_pct"]))
+        t(e["boost"], "%.1f kPa" % d["boost_kpa"])
+        t(e["oilp"], "%.2f bar" % d["oil_pressure"])
+        t(e["oilt"], "%.1f °C" % d["oil_temp"])
+        t(e["watt"], "%.1f °C" % d["water_temp"])
+        t(e["ride"], "%.1f mm" % d["ride_height_mm"])
+        t(e["power"], d["powertrain"])
+        t(e["car"], d["car_name"])
+        t(e["cat"], "%s (id %d)" % (d.get("car_category_str", "-") or "-", d["car_code"]))
 
         for name, on in d["flags_decoded"].items():
             led = self.leds.get(name)
@@ -1808,16 +1853,14 @@ class App(tk.Tk):
         for i, w in enumerate(("fl", "fr", "rl", "rr")):
             cells = self.tyre_labels[w]
             temp = d["tyre_temp_" + w]
-            cells[0].configure(text="%.1f" % temp,
-                               foreground=RED if temp > 100 else (
-                                   YELLOW if temp > 90 else FG))
-            cells[1].configure(text="%.1f" % d["tyre_speed_%s_kmh" % w])
+            t(cells[0], "%.1f" % temp,
+              RED if temp > 100 else (YELLOW if temp > 90 else FG))
+            t(cells[1], "%.1f" % d["tyre_speed_%s_kmh" % w])
             slip = d["slip_ratio_%s" % w]
-            cells[2].configure(text="%.3f" % slip,
-                               foreground=YELLOW if abs(slip - 1) > 0.08 else FG)
-            cells[3].configure(text="%.1f" % (d["susp_height_" + w] * 1000))
-            cells[4].configure(text="%.3f" % d["tyre_radius_" + w])
-            cells[5].configure(text=surfaces[i] if i < len(surfaces) else "-")
+            t(cells[2], "%.3f" % slip, YELLOW if abs(slip - 1) > 0.08 else FG)
+            t(cells[3], "%.1f" % (d["susp_height_" + w] * 1000))
+            t(cells[4], "%.3f" % d["tyre_radius_" + w])
+            t(cells[5], surfaces[i] if i < len(surfaces) else "-")
 
     def _update_tree(self, d: Dict[str, Any]):
         ptype = d["packet_type"]
