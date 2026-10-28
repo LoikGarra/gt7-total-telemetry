@@ -10,6 +10,7 @@ Os dados ficam em um arquivo SQLite por sessão, em `sessoes/`.
 
 from __future__ import annotations
 
+import csv
 import math
 import os
 import shutil
@@ -844,6 +845,53 @@ def exportar(sessao: Session, destino: str) -> str:
         destino += ".gt7db"
     shutil.copy2(sessao.caminho, destino)
     return destino
+
+
+# Na frente dos canais, em cada linha do CSV de sessão/volta. `ordem` é a
+# posição da volta na sessão: o número se repete quando o contador do jogo
+# reinicia (Autopolis, 07/09: V0, V1, V0, V1...).
+COLUNAS_VOLTA_CSV = ["volta", "ordem", "parcial", "incluida", "tempo_volta_ms",
+                     "marcacoes", "pneu"]
+
+
+def exportar_csv(sessao: Session, destino: str,
+                 voltas: Optional[List[Lap]] = None) -> int:
+    """Grava num CSV as amostras da sessão, ou só das `voltas` dadas.
+    Devolve quantas linhas de amostra foram gravadas.
+
+    Uma linha por amostra, os canais como a sessão os guarda (`CHANNELS`) —
+    não o pacote inteiro: para isso existe o "Gravar CSV" da barra, que grava
+    tudo o que chega do console. Separador ";" e ponto decimal, como ele.
+    Grava num temporário e troca no fim: um erro no meio não deixa CSV pela
+    metade com o nome certo.
+    """
+    escolhidas = list(sessao.voltas) if voltas is None else list(voltas)
+    if not escolhidas:
+        raise ValueError("nenhuma volta para salvar")
+    ordem = {id(v): i + 1 for i, v in enumerate(sessao.voltas)}
+    tmp = destino + ".tmp"
+    linhas = 0
+    try:
+        with open(tmp, "w", newline="", encoding="utf-8") as fh:
+            w = csv.writer(fh, delimiter=";")
+            w.writerow(COLUNAS_VOLTA_CSV + CHANNEL_NAMES)
+            for v in escolhidas:
+                fixas = [v.numero, ordem.get(id(v), ""), int(v.parcial),
+                         int(v.incluida), v.tempo_ms if v.tempo_ms > 0 else "",
+                         ",".join(v.flags), v.pneu or ""]
+                for a in v.amostras:
+                    w.writerow(fixas + list(a))
+                    linhas += 1
+        os.replace(tmp, destino)
+    except OSError:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass                      # o erro que importa é o de cima
+        raise
+    _reg.info("csv salvo: %s | %d volta(s), %d amostras",
+              os.path.basename(destino), len(escolhidas), linhas)
+    return linhas
 
 
 def importar(origem: str) -> str:

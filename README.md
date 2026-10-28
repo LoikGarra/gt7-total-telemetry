@@ -182,7 +182,7 @@ python gt7_console.py 192.168.0.10 --csv sessao.csv # grava tudo em CSV
 | Aba | Para que serve |
 |---|---|
 | **Painel** | leitura ao vivo: velocidade, RPM com zona de alerta, marcha, pedais, corrida, motor, flags, pneus e nome do carro |
-| **Sessão** | abre e fecha sessões, escolhe quais voltas entram no relatório, importa e exporta; "Mapa da pista..." mostra o mapa acumulado da pista |
+| **Sessão** | abre e fecha sessões, escolhe quais voltas entram no relatório, importa e exporta, salva CSV da sessão ou de uma volta; "Mapa da pista..." mostra o mapa acumulado da pista |
 | **Relatório** | o relatório da sessão inteira, desenhado aqui dentro — sem abrir HTML |
 | **Voltas** | relatório de uma volta específica, escolhida num seletor |
 | **Comparar** | duas **voltas** sobrepostas — da mesma sessão ou de sessões diferentes — com delta acumulado e comentário opcional da IA |
@@ -190,7 +190,9 @@ python gt7_console.py 192.168.0.10 --csv sessao.csv # grava tudo em CSV
 | **Bruto / hex** | hex dump do pacote cifrado e do decifrado lado a lado |
 
 Controles: **Congelar tela** pausa a atualização para inspecionar valores;
-**Gravar CSV** salva todos os pacotes em `sessoes/`; **Exportar pacote atual
+**Gravar CSV** salva todos os pacotes que chegarem em `sessoes/`, enquanto
+estiver marcado (para uma sessão ou volta já gravada, use "Salvar CSV..." na
+aba Sessão); **Exportar pacote atual
 (JSON)** salva um pacote inteiro para conferência.
 
 A barra inferior mostra pacotes recebidos, decodificados, perdidos (por lacuna
@@ -258,6 +260,20 @@ Voltas.
 **Exportar** grava a sessão num arquivo `.gt7db` avulso, que você pode levar
 para outra máquina ou guardar; **Importar** traz um desses de volta. O que sai
 é o banco inteiro — todos os canais de todas as voltas, não um resumo.
+
+**Salvar CSV...** grava em CSV a sessão aberta inteira ou só as voltas
+selecionadas na lista (com uma volta selecionada, ele pergunta qual dos
+dois); o botão direito numa volta tem "Salvar CSV desta volta...". Uma linha
+por amostra: na frente, a volta (número, posição na sessão, parcial,
+incluída, tempo, marcações, pneu); depois os canais que a sessão guarda.
+Separador `;` e ponto decimal. Grava em segundo plano — a corrida de
+26/10 inteira (160.911 amostras) dá 92 MB em ~7 s, com a janela livre.
+
+Não confundir com o **"Gravar CSV"** da barra de cima: aquele grava **todo
+pacote que chega** do console, com todos os campos do protocolo, enquanto
+estiver marcado (menu, pausa, replay — tudo, ~5 MB por minuto). É o de
+investigar o protocolo e defeitos; o "Salvar CSV..." é o de analisar uma
+sessão ou volta já gravada.
 
 ### Comparar duas voltas
 

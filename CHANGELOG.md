@@ -10,6 +10,37 @@ mudança.
 
 ---
 
+## 28/10/2026 — CSV de uma sessão ou de uma volta
+
+Pedido: manter o "Gravar CSV" da barra como está (grava todo pacote que
+chega, para investigar defeitos — foi ele que mostrou o bit 0 desligado no
+replay) e ter um jeito de tirar em CSV uma sessão gravada ou uma volta.
+
+**`session.exportar_csv(sessao, destino, voltas=None)`**: uma linha por
+amostra, os canais de `CHANNELS` precedidos da volta (`volta`, `ordem` —
+posição na sessão, porque o número se repete quando o contador reinicia —,
+`parcial`, `incluida`, `tempo_volta_ms`, `marcacoes`, `pneu`). `;` e ponto
+decimal, como o "Gravar CSV". Grava num `.tmp` e troca no fim: erro no meio
+não deixa CSV pela metade com o nome certo.
+
+Monitor: botão **"Salvar CSV..."** na aba Sessão (com volta selecionada,
+pergunta "volta(s) selecionada(s)" ou "sessão inteira"; sem seleção, salva a
+sessão) e **"Salvar CSV desta volta..."** no botão direito. Em segundo plano:
+a corrida de 26/10 inteira (160.911 amostras, 92 MB) levava 6 s com a janela
+travada; agora o botão devolve a janela em 0,4 s e ela segue atendendo. A
+thread não é daemon — fechar o programa no meio espera o arquivo terminar.
+
+Testes: `tests/test_csv.py` (13), inclusive o "Gravar CSV" da barra
+continuando a gravar todo pacote (até pausado). Fumaça com o monitor de
+verdade e cópias das sessões reais de 25 e 26/10, em 3.14 e 3.13: carregar e
+listar voltas, incluir/excluir, marcar/desmarcar (gravando no arquivo),
+"Incluir todas", abas Relatório/Voltas/Estratégia, os dois caminhos do CSV
+novo (com o diálogo real), Exportar `.gt7db`, "Gravar CSV" da barra e a
+janela do mapa — 11 de 11. A fileira de botões da aba Sessão pede 1109 px
+(janela de 1180). 149 testes no total.
+
+---
+
 ## 28/10/2026 — Replay grava; "Uma volta só" não salvava
 
 Teste no console: contra o relógio em Road Atlanta gravado ao vivo (7

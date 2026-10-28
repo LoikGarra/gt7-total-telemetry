@@ -516,6 +516,8 @@ class App(tk.Tk):
                    command=self._importar_sessao).pack(side="left")
         ttk.Button(botoes, text="Exportar...",
                    command=self._exportar_sessao).pack(side="left", padx=6)
+        ttk.Button(botoes, text="Salvar CSV...",
+                   command=self._salvar_csv).pack(side="left", padx=(0, 6))
         ttk.Button(botoes, text="Relatório em HTML",
                    command=self._gerar_relatorio).pack(side="left")
         ttk.Button(botoes, text="Mapa da pista...",
@@ -574,6 +576,8 @@ class App(tk.Tk):
         self.menu_volta.add_command(label="Limpar marcações",
                                     command=lambda: self._marcar_volta(None))
         self.menu_volta.add_command(label="Anotar...", command=self._anotar_volta)
+        self.menu_volta.add_command(label="Salvar CSV desta volta...",
+                                    command=lambda: self._salvar_csv("voltas"))
         self.tree_voltas.tag_configure("fora", foreground=MUTED)
         self.tree_voltas.tag_configure("melhor", foreground=GREEN)
 
@@ -1038,6 +1042,98 @@ class App(tk.Tk):
             messagebox.showerror("Exportar", str(exc))
             return
         self.lbl_sessao.configure(text="Sessão exportada para %s" % caminho)
+
+    def _salvar_csv(self, escolha: Optional[str] = None):
+        """CSV com as amostras da sessão aberta, ou só das voltas selecionadas
+        na lista. O "Gravar CSV" da barra continua gravando TUDO o que chega,
+        pacote inteiro — é o de investigar o protocolo; este é o de analisar
+        uma sessão ou volta que já está gravada."""
+        if not self.sessao or not self.sessao.voltas:
+            messagebox.showinfo("Salvar CSV", "Abra ou grave uma sessão antes.")
+            return
+        selecionadas = [v for v in (self._volta_do_item(i)
+                                    for i in self.tree_voltas.selection())
+                        if v is not None]
+        if escolha is None:
+            escolha = self._perguntar_csv(selecionadas)
+            if escolha is None:
+                return
+        voltas = selecionadas if escolha == "voltas" else None
+        if escolha == "voltas" and not voltas:
+            messagebox.showinfo("Salvar CSV", "Selecione uma volta na lista.")
+            return
+        nome = self.sessao.nome_padrao()
+        if voltas:
+            nome += "_V" + "-".join(str(v.numero) for v in voltas[:6])
+        destino = filedialog.asksaveasfilename(
+            title="Salvar CSV", defaultextension=".csv", initialfile=nome + ".csv",
+            initialdir=SESSION_DIR,
+            filetypes=[("CSV (separado por ;)", "*.csv"), ("Todos", "*.*")])
+        if not destino:
+            return
+        sessao = self.sessao
+        self.lbl_sessao.configure(text="Salvando o CSV em %s..." % destino)
+
+        def trabalho():
+            n, erro = 0, ""
+            try:
+                n = ses.exportar_csv(sessao, destino, voltas)
+            except (OSError, ValueError) as exc:
+                _reg.error("falha ao salvar o CSV em %s: %s", destino, exc)
+                erro = str(exc)
+            try:
+                self.after(0, lambda: self._csv_salvo(destino, voltas, n, erro))
+            except (RuntimeError, tk.TclError):
+                pass        # programa fechado no meio: o arquivo já está salvo
+
+        # Em segundo plano: a corrida de 26/10 inteira (160.911 amostras,
+        # 92 MB) levava 6 s com a janela travada. Não é daemon: fechar o
+        # programa no meio espera o arquivo terminar, sem deixar .tmp.
+        threading.Thread(target=trabalho, name="salvar-csv").start()
+
+    def _csv_salvo(self, destino: str, voltas, n: int, erro: str) -> None:
+        if erro:
+            self.lbl_sessao.configure(text="O CSV não foi salvo.")
+            messagebox.showerror("Salvar CSV", "Não consegui salvar: %s" % erro)
+            return
+        self.lbl_sessao.configure(
+            text="CSV salvo: %s · %d amostras em %s"
+                 % ("%d volta(s)" % len(voltas) if voltas else "sessão inteira",
+                    n, destino))
+
+    def _perguntar_csv(self, selecionadas) -> Optional[str]:
+        """Sessão inteira ou só as voltas selecionadas? Sem seleção, não
+        pergunta: é a sessão inteira."""
+        if not selecionadas:
+            return "sessao"
+        resposta = {"v": None}
+        jan = tk.Toplevel(self)
+        jan.title("Salvar CSV")
+        jan.configure(bg=BG)
+        jan.transient(self)
+        jan.resizable(False, False)
+        ttk.Label(jan, text="O que salvar em CSV?",
+                  font=("Segoe UI", 10, "bold")).pack(anchor="w", padx=14,
+                                                     pady=(12, 8))
+
+        def escolher(valor):
+            resposta["v"] = valor
+            jan.destroy()
+
+        nomes = ", ".join("V%d" % v.numero for v in selecionadas[:8])
+        if len(selecionadas) > 8:
+            nomes += "..."
+        ttk.Button(jan, text="Volta(s) selecionada(s): %s" % nomes,
+                   command=lambda: escolher("voltas")).pack(fill="x", padx=14,
+                                                            pady=2)
+        ttk.Button(jan, text="Sessão inteira (%d voltas)" % len(self.sessao.voltas),
+                   command=lambda: escolher("sessao")).pack(fill="x", padx=14,
+                                                            pady=2)
+        ttk.Button(jan, text="Cancelar", command=jan.destroy).pack(
+            anchor="e", padx=14, pady=(8, 12))
+        jan.grab_set()
+        self.wait_window(jan)
+        return resposta["v"]
 
     def _importar_sessao(self):
         origem = filedialog.askopenfilename(
