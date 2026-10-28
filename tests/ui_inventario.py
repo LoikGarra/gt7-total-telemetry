@@ -132,12 +132,20 @@ def inventariar(raiz) -> dict:
             t = _texto(w)
             if _estatico(t):
                 tela["rotulos"].append(t.casefold())
-        if isinstance(w, tk.Canvas) and nome not in ("Canvas",):
-            graficos[nome] += 1
-            if nome == "Led":
-                txt = [w.itemcget(i, "text") for i in w.find_all()
-                       if w.type(i) == "text"]
-                tela["rotulos"].extend(t.casefold() for t in txt if t)
+        if isinstance(w, tk.Canvas):
+            if nome != "Canvas":
+                graficos[nome] += 1
+            # Textos e indicadores desenhados num canvas (os cartões do
+            # Painel e as flags desde a 0.8.1, as faixas de números) levam as
+            # etiquetas "rotulo" e "led": contam como os rótulos e os Led
+            # (um canvas cada) que eram antes.
+            for i in w.find_withtag("rotulo"):
+                t = w.itemcget(i, "text").strip()
+                if t:
+                    tela["rotulos"].append(t.casefold())
+            leds = len(w.find_withtag("led"))
+            if leds:
+                graficos["Led"] += leds
     saida = {k: sorted(v) for k, v in tela.items()}
     saida["graficos"] = dict(sorted(graficos.items()))
     return saida

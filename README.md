@@ -189,7 +189,9 @@ python gt7_console.py 192.168.0.10 --csv sessao.csv # grava tudo em CSV
 Visual escuro e minimalista (desde a 0.8.0): cartões, botões e campos de
 cantos redondos, abas sublinhadas, conta-giros em segmentos. Tudo vem de
 `gt7/tema.py` — paleta, fontes e controles, sem dependência nova. Só a aba
-que está na tela se atualiza com a telemetria.
+que está na tela se atualiza com a telemetria ("Todos os campos" 5 vezes por
+segundo, "Bruto / hex" 2). O Painel é desenhado em canvas, um por cartão:
+troca de aba e atualização ao vivo leves.
 
 | Aba | Para que serve |
 |---|---|

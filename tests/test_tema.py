@@ -114,6 +114,28 @@ class Imagens(unittest.TestCase):
         tema.retangulo_png(256, 256, 8, tema.SUPERFICIE, tema.LINHA)
         self.assertLess(time.perf_counter() - t, 0.05)
 
+    def test_opaca_e_a_transparente_composta_sobre_o_fundo(self):
+        caso = (40, 24, 6, tema.SUPERFICIE2, tema.LINHA_FORTE)
+        cab, rgb = _decodificar(tema.retangulo_png(*caso, sobre=tema.FUNDO))
+        self.assertEqual(cab[3], 2)                          # RGB, sem alfa
+        _, rgba = _decodificar(tema.retangulo_png(*caso))
+        f = tema._rgb(tema.FUNDO)
+        for y in range(24):
+            for x in range(40):
+                p = rgba[y * (40 * 4 + 1) + 1 + x * 4:][:4]
+                q = rgb[y * (40 * 3 + 1) + 1 + x * 3:][:3]
+                for c in range(3):
+                    esperado = p[c] * p[3] / 255 + f[c] * (1 - p[3] / 255)
+                    self.assertAlmostEqual(q[c], esperado, delta=1.01, msg=(x, y))
+        self.assertEqual(tuple(rgb[1:4]), f)                 # canto: o fundo
+
+    def test_caixa_opaca(self):
+        cab, d = _decodificar(tema.caixa_png(16, True, tema.MUDO, tema.FUNDO,
+                                             sobre=tema.FUNDO))
+        self.assertEqual((cab[0], cab[1], cab[3]), (23, 16, 2))
+        self.assertEqual(len(d), 16 * (23 * 3 + 1))
+        self.assertEqual(tuple(d[1 + 22 * 3:1 + 23 * 3]), tema._rgb(tema.FUNDO))
+
 
 class Aplicar(unittest.TestCase):
 
@@ -173,6 +195,62 @@ class Aplicar(unittest.TestCase):
         a = tema.ponto(self.raiz, tema.OK)
         self.assertIs(a, tema.ponto(self.raiz, tema.OK))
         self.assertIsNot(a, tema.ponto(self.raiz, tema.ERRO))
+        self.assertIsNot(a, tema.ponto(self.raiz, tema.OK, sobre=tema.SUPERFICIE))
+
+    def test_imagens_opacas(self):
+        # Com pixel semitransparente o Tk lê a tela de volta e mistura a cada
+        # desenho (a troca de aba ficou mais lenta que na 0.7.1 por isso).
+        # Só a seta da lista fica transparente: ela vai sobre campos de
+        # cores diferentes.
+        tema.aplicar(self.raiz)
+        self.assertEqual(sorted(self.raiz._tema_com_alfa), ["seta", "seta_h"])
+
+    def test_cantos_do_cartao(self):
+        no, ne, so, se = tema.cantos(self.raiz, 8, tema.SUPERFICIE, tema.LINHA,
+                                     tema.FUNDO)
+        for img in (no, ne, so, se):
+            self.assertEqual((img.width(), img.height()), (8, 8))
+        fundo, sup = tema._rgb(tema.FUNDO), tema._rgb(tema.SUPERFICIE)
+        linha = tema._rgb(tema.LINHA)
+        self.assertEqual(tuple(no.get(0, 0)), fundo)          # fora do arco
+        self.assertEqual(tuple(se.get(7, 7)), fundo)
+        self.assertEqual(tuple(no.get(7, 7)), sup)            # dentro
+        self.assertEqual(tuple(ne.get(0, 0)), linha)          # emenda com a borda
+        self.assertEqual(tuple(so.get(0, 0)), linha)
+        self.assertEqual(tuple(so.get(0, 7)), fundo)
+        self.assertIs(no, tema.cantos(self.raiz, 8, tema.SUPERFICIE, tema.LINHA,
+                                      tema.FUNDO)[0])
+
+    def test_faixa_de_numeros_num_canvas_so(self):
+        from gt7 import tkcharts
+        tema.aplicar(self.raiz)
+        self.raiz.deiconify()
+        self.raiz.geometry("900x200")
+        t = tkcharts.Tiles(self.raiz)
+        t.pack(fill="x")
+        itens = [("v%d" % i, "Número %d" % i, "%d.0" % i) for i in range(8)]
+        t.definir(itens)
+        self.raiz.update()
+        self.assertEqual(t.winfo_children(), [])
+        rot = sorted(t.itemcget(i, "text") for i in t.find_withtag("rotulo"))
+        self.assertEqual(rot, sorted("NÚMERO %d" % i for i in range(8)))
+        # 6 por linha, dividindo a largura; duas linhas
+        caixas = [i for i in t.find_all() if t.type(i) == "rectangle"]
+        self.assertEqual(len(caixas), 8)
+        xs = sorted({round(t.coords(i)[0]) for i in caixas})
+        self.assertEqual(len(xs), 6)
+        self.assertLessEqual(max(t.coords(i)[2] for i in caixas), t.winfo_width())
+        self.assertEqual(len({round(t.coords(i)[1]) for i in caixas}), 2)
+        self.assertGreaterEqual(t.winfo_height(),
+                                max(t.coords(i)[3] for i in caixas))
+        t.atualizar("v3", "99.9")
+        self.raiz.geometry("700x200")                        # redesenha
+        self.raiz.update()
+        textos = [t.itemcget(i, "text") for i in t.find_all() if t.type(i) == "text"]
+        self.assertIn("99.9", textos)                        # o valor sobrevive
+        caixas = [i for i in t.find_all() if t.type(i) == "rectangle"]
+        self.assertEqual(len(caixas), 8)
+        self.assertLessEqual(max(t.coords(i)[2] for i in caixas), t.winfo_width())
 
 
 class PainelMaisLeve(unittest.TestCase):
@@ -235,21 +313,68 @@ class PainelMaisLeve(unittest.TestCase):
         d = self._pacote()
         self.app._update_dashboard(d)
         chamadas = []
-        original = ttk.Label.configure
+        original = tk.Canvas.itemconfigure
 
-        def contando(w, *a, **k):
-            chamadas.append(w)
-            return original(w, *a, **k)
-        ttk.Label.configure = contando
+        def contando(cv, item, *a, **k):
+            chamadas.append((cv, item))
+            return original(cv, item, *a, **k)
+        tk.Canvas.itemconfigure = contando
         try:
             self.app._update_dashboard(d)               # nada mudou
             self.assertEqual(chamadas, [])
             d["speed_kmh"] = 181.0                      # só a velocidade
             self.app._update_dashboard(d)
-            self.assertEqual(chamadas, [self.app.lbl_speed])
+            v = self.app.lbl_speed
+            self.assertEqual(chamadas, [(v.cv, v.item)])
         finally:
-            ttk.Label.configure = original
+            tk.Canvas.itemconfigure = original
         self.assertEqual(self.app.lbl_speed.cget("text"), "181")
+
+    def test_painel_mostra_os_valores(self):
+        d = self._pacote()
+        d["tyre_temp_fl"] = 105.0
+        d["flags_decoded"]["car_on_track"] = True
+        self.app._update_dashboard(d)
+        self.assertEqual(self.app.lbl_gear.cget("text"), "4")
+        self.assertEqual(self.app.race_labels["last"].cget("text"), "1:26.000")
+        self.assertEqual(self.app.eng_labels["fuel"].cget("text"),
+                         "50.0 L de 100 L (50%)")
+        self.assertEqual(self.app.eng_labels["car"].cget("text"), "Carro")
+        temp = self.app.tyre_labels["fl"][0]
+        self.assertEqual(temp.cget("text"), "105.0")
+        self.assertEqual(temp.cget("foreground"), self.gm.RED)
+        self.assertEqual(self.app.tyre_labels["rr"][5].cget("text"), "T")
+        led = self.app.leds["car_on_track"]
+        self.assertEqual(led._estado, (True, self.gm.GREEN))
+        self.assertEqual(led.cv.itemcget(led._dot, "image"),
+                         str(tema.ponto(led.cv, self.gm.GREEN, sobre=self.gm.PANEL)))
+
+    def test_painel_com_poucas_janelas(self):
+        # Cada widget é uma janela do Windows e se redesenha ao trocar de aba
+        # (perto de 1 ms cada): eram 121 no Painel, 197 ms por troca.
+        def contar(w):
+            return sum(1 + contar(f) for f in w.winfo_children())
+        self.assertLessEqual(contar(self.app.tab_dash), 15)
+
+    def test_cartao_estica_as_barras_e_prende_a_marcha(self):
+        self.app.geometry("1300x860")
+        abas = {self.app.nb.tab(t, "text"): t for t in self.app.nb.tabs()}
+        self.app.nb.select(abas["Painel"])
+        self.app.deiconify()
+        self.app.update()
+        r = self.app.rpm_bar
+        cv = r.master
+        W = cv.winfo_width()
+        self.assertEqual(r.winfo_x() + r.winfo_width(), W - cv.MX)
+        b = self.app.bar_thr
+        self.assertEqual(b.winfo_x() + b.winfo_width(), W - cv.MX)
+        # a marcha fica do lado direito, dentro do cartão
+        x0, _y0, x1, _y1 = cv.bbox(self.app.lbl_gear.item)
+        self.assertGreater(x0, W / 2)
+        self.assertLessEqual(x1, W - cv.MX)
+        # e todo texto cabe no cartão
+        for item in cv.find_withtag("rotulo"):
+            self.assertLessEqual(cv.bbox(item)[2], W, cv.itemcget(item, "text"))
 
     def test_so_a_aba_visivel_e_atualizada(self):
         d = self._pacote()

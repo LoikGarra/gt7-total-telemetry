@@ -379,33 +379,76 @@ class GraficoBarras(Base):
                              font=tema.fn(8))
 
 
-class Tiles(tk.Frame):
-    """Faixa de números principais."""
+class Tiles(tk.Canvas):
+    """Faixa de números principais, desenhada num canvas só.
+
+    Era um quadro com dois rótulos por número: 36 janelas do Windows para 12
+    números, e cada uma se redesenha ao trocar de aba (perto de 1 ms cada).
+    Agora são uma caixa e dois textos do canvas por número; as caixas dividem
+    a largura por igual, até 6 por linha.
+    """
+
+    POR_LINHA = 6
+    ESPACO = 3                  # em volta de cada caixa
+    PAD_X, PAD_Y = 14, 10       # dentro da caixa
+    FOLGA = 3                   # em volta de cada texto (a do rótulo de antes)
 
     def __init__(self, master, bg=SUP, **kw):
-        super().__init__(master, bg=bg, **kw)
+        super().__init__(master, bg=bg, highlightthickness=0, bd=0, height=1, **kw)
         self._bg = bg
-        self._labels: Dict[str, tk.Label] = {}
+        self._itens: List[Tuple[str, str, str]] = []
+        self._valores: Dict[str, int] = {}
+        self.bind("<Configure>", lambda _e: self._desenhar())
+
+    def _fontes(self):
+        return tema.f(8, "bold"), tema.fd(19)
 
     def definir(self, itens: List[Tuple[str, str, str]]):
-        for w in self.winfo_children():
-            w.destroy()
-        self._labels.clear()
-        for i, (chave, rotulo, valor) in enumerate(itens):
-            cel = tk.Frame(self, bg=self._bg, highlightbackground=tema.LINHA,
-                           highlightthickness=1, padx=14, pady=10)
-            cel.grid(row=i // 6, column=i % 6, sticky="nsew", padx=3, pady=3)
-            self.grid_columnconfigure(i % 6, weight=1)
-            tk.Label(cel, text=rotulo.upper(), bg=self._bg, fg=MUDO,
-                     font=tema.f(8, "bold")).pack(anchor="w")
-            lbl = tk.Label(cel, text=valor, bg=self._bg, fg=TINTA,
-                           font=tema.fd(19))
-            lbl.pack(anchor="w")
-            self._labels[chave] = lbl
+        self._itens = list(itens)
+        f_rot, f_val = (tema.fonte(self, f) for f in self._fontes())
+        n = len(self._itens)
+        colunas = min(n, self.POR_LINHA) or 1
+        linhas = (n + self.POR_LINHA - 1) // self.POR_LINHA
+        larg = max([f_rot.measure(r.upper()) for _c, r, _v in self._itens]
+                   + [f_val.measure(v) for _c, _r, v in self._itens] + [40])
+        self._alt_caixa = (2 + 2 * self.PAD_Y + 4 * self.FOLGA
+                           + f_rot.metrics("linespace") + f_val.metrics("linespace"))
+        self.configure(width=colunas * (larg + 2 * (self.PAD_X + self.FOLGA)
+                                        + 2 + 2 * self.ESPACO),
+                       height=linhas * (self._alt_caixa + 2 * self.ESPACO))
+        self._desenhar()
+
+    def _desenhar(self):
+        self.delete("all")
+        self._valores.clear()
+        n = len(self._itens)
+        if not n:
+            return
+        f_rot, f_val = self._fontes()
+        ls_rot = tema.fonte(self, f_rot).metrics("linespace")
+        colunas = min(n, self.POR_LINHA)
+        W = self.winfo_width()
+        if W <= 1:
+            W = int(self.cget("width"))
+        e = self.ESPACO
+        larg = (W - colunas * 2 * e) / float(colunas)
+        for i, (chave, rotulo, valor) in enumerate(self._itens):
+            x = e + (i % self.POR_LINHA) * (larg + 2 * e)
+            y = e + (i // self.POR_LINHA) * (self._alt_caixa + 2 * e)
+            self.create_rectangle(x, y, x + larg - 1, y + self._alt_caixa - 1,
+                                  outline=tema.LINHA, width=1, fill=self._bg)
+            xt, yt = x + 1 + self.PAD_X + self.FOLGA, y + 1 + self.PAD_Y + self.FOLGA
+            self.create_text(xt, yt, anchor="nw", text=rotulo.upper(), fill=MUDO,
+                             font=f_rot, tags=("rotulo",))
+            self._valores[chave] = self.create_text(
+                xt, yt + ls_rot + 2 * self.FOLGA, anchor="nw", text=valor,
+                fill=TINTA, font=f_val)
 
     def atualizar(self, chave: str, valor: str):
-        if chave in self._labels:
-            self._labels[chave].configure(text=valor)
+        for i, (c, r, _v) in enumerate(self._itens):
+            if c == chave:
+                self._itens[i] = (c, r, valor)
+                self.itemconfigure(self._valores[c], text=valor)
 
 
 class DiagramaGG(Base):

@@ -56,7 +56,12 @@ Para investigar: `GT7_LOG=DEBUG`; o log fica em `logs/`.
   `tests/test_ui_inventario.py` exige que nada da interface suma; se um recurso
   mudar DE PROPÓSITO, regravar: `python tests/ui_inventario.py --gravar`.
 - Imagem de elemento ttk: grande (o miolo é repetido como azulejo; 24 px fazia
-  a janela levar 9,5 s para abrir) e com `width`/`height` mínimos.
+  a janela levar 9,5 s para abrir), com `width`/`height` mínimos e OPACA
+  (`sobre=FUNDO`): pixel semitransparente faz o Tk misturar em software a
+  cada desenho.
+- Cada widget é uma janela do Windows: ~1 ms a cada troca de aba. Muitos
+  rótulos num lugar só → textos de um canvas (`Cartao` e `Texto` no Painel,
+  `tkcharts.Tiles`), com a etiqueta `rotulo` para o inventário ler.
 - Versão em `gt7/__init__.py` (aparece no título da janela e no log).
   Cada entrega ao usuário sobe a versão — correção: PATCH (0.7.1 → 0.7.2);
   recurso novo: MINOR (0.7.x → 0.8.0) — com entrada `## X.Y.Z — data —

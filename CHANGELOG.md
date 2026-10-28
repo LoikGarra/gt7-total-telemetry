@@ -12,6 +12,78 @@ etiqueta `vX.Y.Z` com o resumo dela (`git tag -n9` lista todas).
 
 ---
 
+## 0.8.1 — 28/10/2026 — Troca de aba rápida de novo
+
+Queixa: depois do visual novo, a troca de abas ficou lenta, coisa que não
+acontecia antes. Medido com uma sessão real aberta (`nb.select` + `update`
+até a tela assentar), a 0.8.0 era mais lenta que a 0.7.1 em quase todas as
+abas — Painel 197 ms contra 139.
+
+**Onde ia o tempo.** Nesta máquina, cada widget é uma janela do Windows e
+custa perto de 1 ms para se redesenhar quando a aba aparece (80 quadros
+vazios: 78 ms), e cada colagem de imagem custa ~0,1 ms (o Tk cria dois
+contextos de desenho por colagem). Duas coisas da 0.8.0 pesavam:
+
+- **imagens com pixel semitransparente** (cantos suavizados): o Tk lê de
+  volta o que está atrás e mistura em software, a cada desenho. 11 botões:
+  64 ms, contra 46 com a mesma imagem opaca;
+- **imagens pequenas**: o ttk monta o controle colando pedaços (9 por
+  controle, mais um de altura zero em cada pedaço de canto e de borda — um
+  `<=` no laço do `ttk`), e com 96 px um botão largo eram 15 colagens.
+
+**O que mudou** (o visual é o mesmo — conferido em capturas, os cartões e
+as faixas nas mesmas posições):
+
+- todas as imagens do tema são **opacas**, já compostas sobre o fundo da
+  janela (todo controle do ttk fica sobre ele): `retangulo_png(...,
+  sobre=FUNDO)` sai em RGB. Só a seta da lista fica transparente (vai sobre
+  campos de cores diferentes); `test_imagens_opacas` confere;
+- imagens **grandes o bastante para uma colagem por pedaço**: botões e abas
+  320×48, campos 640×48, barras de rolagem 1024; as abas só têm borda
+  embaixo (2 colagens em vez de 9+);
+- **Painel em canvas**: cada cartão é um `Cartao` (um canvas que desenha o
+  fundo de cantos redondos com 4 imagens de canto e retângulos, o título, os
+  rótulos e os valores); os indicadores das flags são desenhados no cartão
+  (`Led` deixou de ser um canvas cada). Conta-giros e barras continuam
+  canvas próprios, embutidos. **121 widgets → 13.** Os valores são `Texto`,
+  que só reescrevem quando mudam e respondem a `cget("text")`;
+- **faixa de números** (`tkcharts.Tiles`, Relatório e Voltas) num canvas só:
+  eram um quadro e dois rótulos por número (36 janelas para 12 números);
+- **"Todos os campos" ao vivo a 5 por segundo** (era 20): a tabela inteira
+  se redesenha a cada mudança (~30 ms) e ocupava 64% do tempo da interface.
+  "Bruto / hex" já era 2 por segundo.
+
+Troca de aba (ms, mediana; sessão de Road Atlanta aberta):
+
+| Aba | 0.7.1 | 0.8.0 | 0.8.1 | ao vivo 0.7.1 | ao vivo 0.8.0 | ao vivo 0.8.1 |
+|---|---|---|---|---|---|---|
+| Painel | 139 | 197 | 34 | 181 | 228 | 40 |
+| Sessão | 80 | 144 | 96 | 105 | 144 | 100 |
+| Relatório | 139 | 137 | 101 | 148 | 140 | 105 |
+| Voltas | 130 | 139 | 97 | 138 | 143 | 96 |
+| Comparar | 51 | 88 | 52 | 56 | 87 | 55 |
+| Estratégia | 120 | 161 | 127 | 132 | 166 | 130 |
+| Todos os campos | 29 | 34 | 23 | 67 | 107 | 80 |
+| Bruto / hex | 18 | 28 | 16 | 37 | 45 | 44 |
+
+("ao vivo" = com o simulador mandando telemetria.) Painel ao vivo: o ciclo
+da interface (atualizar + desenhar) caiu de 24 ms (0.7.1; metade do tempo da
+thread) e 12 ms (0.8.0) para **5 ms** (11%). Sessão e Estratégia ficam perto
+da 0.7.1 parado: o que sobra lá é a tabela (~35 ms só ela) e os controles de
+cantos redondos (cantos retos economizariam 10–15 ms; ficaram redondos).
+Tema aplicado em 70 ms (era 90).
+
+O inventário da interface (`tests/ui_inventario.py`) passou a ler textos e
+indicadores desenhados em canvas (etiquetas `rotulo` e `led`); a referência
+gravada com a interface antiga não mudou e continua sem nada faltando.
+Testes novos: imagens opacas e iguais à transparente composta sobre o fundo,
+cantos do cartão, faixa de números num canvas só, Painel com no máximo 15
+widgets, valores e cores do Painel, barras e marcha presas às bordas do
+cartão. 177 no total, em 3.14 e 3.13; fumaça com as sessões reais (11 de 11
+×4) e ao vivo com o simulador (9 de 9 ×2).
+
+---
+
 ## 0.8.0 — 28/10/2026 — Visual novo, mais leve
 
 Pedido: interface mais atual, minimalista e leve, **sem perder nenhuma

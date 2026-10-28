@@ -119,20 +119,35 @@ def _rgb(cor: str) -> Tuple[int, int, int]:
     return int(cor[0:2], 16), int(cor[2:4], 16), int(cor[4:6], 16)
 
 
-def _png(largura: int, altura: int, rgba: bytearray) -> bytes:
+def _png(largura: int, altura: int, pixels: bytes, canais: int = 4) -> bytes:
+    """PNG de 8 bits: RGBA (`canais` 4) ou RGB opaco (3)."""
     linhas = bytearray()
-    passo = largura * 4
+    passo = largura * canais
     for y in range(altura):
         linhas.append(0)
-        linhas += rgba[y * passo:(y + 1) * passo]
+        linhas += pixels[y * passo:(y + 1) * passo]
 
     def bloco(tipo: bytes, dados: bytes) -> bytes:
         return (struct.pack(">I", len(dados)) + tipo + dados
                 + struct.pack(">I", zlib.crc32(tipo + dados) & 0xFFFFFFFF))
+    tipo_cor = 6 if canais == 4 else 2
     return (b"\x89PNG\r\n\x1a\n"
-            + bloco(b"IHDR", struct.pack(">IIBBBBB", largura, altura, 8, 6, 0, 0, 0))
-            + bloco(b"IDAT", zlib.compress(bytes(linhas), 9))
+            + bloco(b"IHDR", struct.pack(">IIBBBBB", largura, altura, 8, tipo_cor,
+                                         0, 0, 0))
+            + bloco(b"IDAT", zlib.compress(bytes(linhas), 6))
             + bloco(b"IEND", b""))
+
+
+def _final(pix: Tuple[float, float, float, float],
+           sobre: Optional[Tuple[int, int, int]]) -> bytes:
+    """O pixel pronto: RGBA, ou já composto sobre a cor `sobre` (RGB)."""
+    if sobre is None:
+        return bytes((int(round(pix[0])), int(round(pix[1])), int(round(pix[2])),
+                      int(round(pix[3] * 255))))
+    a = pix[3]
+    return bytes((int(round(pix[0] * a + sobre[0] * (1 - a))),
+                  int(round(pix[1] * a + sobre[1] * (1 - a))),
+                  int(round(pix[2] * a + sobre[2] * (1 - a)))))
 
 
 def _sd_retangulo(px: float, pz: float, cx: float, cz: float, meio_l: float,
@@ -161,14 +176,27 @@ def _mistura(fundo: Tuple[float, float, float, float],
 
 def retangulo_png(largura: int, altura: int, raio: float, preenchimento: Optional[str],
                   borda: Optional[str] = None, espessura: float = 1.0,
-                  barra_inferior: Optional[str] = None, barra_altura: int = 2) -> bytes:
+                  barra_inferior: Optional[str] = None, barra_altura: int = 2,
+                  sobre: Optional[str] = None) -> bytes:
     """Retângulo de cantos redondos, com borda opcional e uma barra embaixo
-    (a da aba selecionada). Transparente fora da forma."""
+    (a da aba selecionada). Transparente fora da forma — ou, com `sobre`,
+    já composto sobre essa cor e opaco (RGB)."""
+    pixels = _retangulo(largura, altura, raio, preenchimento, borda, espessura,
+                        barra_inferior, barra_altura, sobre)
+    return _png(largura, altura, pixels, 3 if sobre else 4)
+
+
+def _retangulo(largura: int, altura: int, raio: float, preenchimento: Optional[str],
+               borda: Optional[str] = None, espessura: float = 1.0,
+               barra_inferior: Optional[str] = None, barra_altura: int = 2,
+               sobre: Optional[str] = None) -> bytes:
+    """Os pixels de `retangulo_png`, linha após linha, sem o PNG em volta."""
     cx, cz = largura / 2.0, altura / 2.0
     ml, ma = largura / 2.0, altura / 2.0
     cor_p = _rgb(preenchimento) if preenchimento else None
     cor_b = _rgb(borda) if borda else None
     cor_i = _rgb(barra_inferior) if barra_inferior else None
+    cor_s = _rgb(sobre) if sobre else None
 
     def pixel(x: int, y: int) -> bytes:
         d = _sd_retangulo(x + 0.5, y + 0.5, cx, cz, ml, ma, raio)
@@ -181,8 +209,7 @@ def retangulo_png(largura: int, altura: int, raio: float, preenchimento: Optiona
             pix = _mistura(pix, cor_b, max(0.0, dentro - miolo))
         if cor_i and y >= altura - barra_altura:
             pix = _mistura(pix, cor_i, 1.0)
-        return bytes((int(round(pix[0])), int(round(pix[1])), int(round(pix[2])),
-                       int(round(pix[3] * 255))))
+        return _final(pix, cor_s)
 
     # Longe dos cantos tudo se repete: numa linha, o trecho do meio é um
     # pixel só; e as linhas do meio (fora a barra de baixo) são iguais.
@@ -197,16 +224,16 @@ def retangulo_png(largura: int, altura: int, raio: float, preenchimento: Optiona
         dir_ = b"".join(pixel(x, y) for x in range(largura - margem, largura))
         return esq + pixel(margem, y) * (largura - 2 * margem) + dir_
 
-    rgba = bytearray()
+    pixels = bytearray()
     meio = None
     for y in range(altura):
         if margem <= y < altura - max(margem, barra_altura if cor_i else 0):
             if meio is None:
                 meio = linha(y)
-            rgba += meio
+            pixels += meio
         else:
-            rgba += linha(y)
-    return _png(largura, altura, rgba)
+            pixels += linha(y)
+    return bytes(pixels)
 
 
 def _dist_segmento(px, pz, ax, az, bx, bz) -> float:
@@ -230,9 +257,11 @@ def tracos_png(largura: int, altura: int, segmentos: Sequence[Tuple[float, float
 
 
 def caixa_png(tamanho: int, marcada: bool, contorno: str, fundo: str,
-              visto: str = "#ffffff", margem: int = 7) -> bytes:
+              visto: str = "#ffffff", margem: int = 7,
+              sobre: Optional[str] = None) -> bytes:
     """Caixa de marcar: contorno vazio, ou cheia de azul com o visto. A
-    `margem` transparente à direita separa a caixa do texto."""
+    `margem` à direita separa a caixa do texto. Transparente fora da caixa,
+    ou composta sobre `sobre` (opaca, RGB)."""
     s = tamanho
     largura = s + margem
     seg = [(s * 0.26, s * 0.52, s * 0.43, s * 0.69),
@@ -240,8 +269,10 @@ def caixa_png(tamanho: int, marcada: bool, contorno: str, fundo: str,
     cor_f = _rgb(ACENTO if marcada else fundo)
     cor_c = _rgb(contorno)
     c_v = _rgb(visto)
+    cor_s = _rgb(sobre) if sobre else None
+    canais = 3 if sobre else 4
     cx = cz = s / 2.0
-    rgba = bytearray(largura * s * 4)
+    pixels = bytearray(_final((0.0, 0.0, 0.0, 0.0), cor_s) * (largura * s))
     for y in range(s):
         for x in range(s):
             d = _sd_retangulo(x + 0.5, y + 0.5, cx, cz, s / 2.0, s / 2.0, 4.0)
@@ -253,10 +284,9 @@ def caixa_png(tamanho: int, marcada: bool, contorno: str, fundo: str,
             else:
                 miolo = max(0.0, min(1.0, 0.5 - (d + 1.2)))
                 pix = _mistura(pix, cor_c, max(0.0, dentro - miolo))
-            i = (y * largura + x) * 4
-            rgba[i:i + 4] = bytes((int(round(pix[0])), int(round(pix[1])),
-                                   int(round(pix[2])), int(round(pix[3] * 255))))
-    return _png(largura, s, rgba)
+            i = (y * largura + x) * canais
+            pixels[i:i + canais] = _final(pix, cor_s)
+    return _png(largura, s, pixels, canais)
 
 
 def _imagem(raiz: tk.Misc, png: bytes) -> tk.PhotoImage:
@@ -279,56 +309,71 @@ def aplicar(raiz: tk.Tk) -> ttk.Style:
     # o Tk solta a imagem quando a última referência Python some
     raiz._tema_imagens = imgs  # type: ignore[attr-defined]
 
+    com_alfa = []
+    # quais imagens ainda têm transparência (o teste confere que é só a seta)
+    raiz._tema_com_alfa = com_alfa  # type: ignore[attr-defined]
+
     def img(nome: str, png: bytes) -> tk.PhotoImage:
         imgs[nome] = _imagem(raiz, png)
+        if png[25] == 6:                  # tipo de cor do IHDR: RGBA
+            com_alfa.append(nome)
         return imgs[nome]
 
     # Imagens GRANDES de propósito: o ttk preenche o miolo de cada controle
-    # repetindo o centro da imagem como azulejo. Com o cartão de 24 px eram
-    # milhares de colagens por desenho, e a janela levava 9,5 s para abrir;
-    # com 256 px, poucas dezenas. (O tamanho mínimo de cada elemento vai em
-    # `width`/`height` no `element_create` — senão o ttk usa o da imagem e
-    # todo botão nascia com 40 px de altura.)
-    bl, ba = 96, 40                      # botões, campos e abas
+    # repetindo o centro da imagem como azulejo, e cada colagem custa caro no
+    # Windows (~0,2 ms). Com o cartão de 24 px a janela levava 9,5 s para
+    # abrir; com botões e abas de 96 px, um botão largo eram 15 colagens.
+    # Agora cada pedaço sai numa colagem só. (O tamanho mínimo de cada
+    # elemento vai em `width`/`height` no `element_create` — senão o ttk usa
+    # o da imagem e todo botão nascia com 48 px de altura.)
+    #
+    # E OPACAS, já compostas sobre o fundo da janela (todo controle do ttk
+    # fica sobre ele): com qualquer pixel semitransparente o Tk mistura a
+    # imagem com o que está atrás lendo a tela de volta, a cada desenho —
+    # era o que deixava a troca de aba mais lenta que na 0.7.1.
+    bl, ba = 320, 48                     # botões e abas
+    cl = 640                             # campos (o de Notas estica)
+    s = FUNDO
     # botões
     for nome, cores in (
             ("btn", (SUPERFICIE2, SUPERFICIE3, LINHA, LINHA_FORTE, APAGADO)),
             ("acento", (ACENTO, ACENTO_HOVER, ACENTO_PRESS, ACENTO_PRESS, SUPERFICIE2))):
         normal, hover, press, borda, desligado = cores
         com_borda = borda if nome == "btn" else None
-        img(nome, retangulo_png(bl, ba, 6, normal, com_borda))
-        img(nome + "_h", retangulo_png(bl, ba, 6, hover, com_borda))
+        img(nome, retangulo_png(bl, ba, 6, normal, com_borda, sobre=s))
+        img(nome + "_h", retangulo_png(bl, ba, 6, hover, com_borda, sobre=s))
         img(nome + "_p", retangulo_png(bl, ba, 6, press if nome == "acento" else LINHA,
-                                       com_borda))
+                                       com_borda, sobre=s))
         img(nome + "_d", retangulo_png(bl, ba, 6, SUPERFICIE if nome == "btn" else desligado,
-                                       LINHA if nome == "btn" else None))
+                                       LINHA if nome == "btn" else None, sobre=s))
     # campos (entrada e lista)
-    img("campo", retangulo_png(bl, ba, 6, FUNDO, LINHA_FORTE))
-    img("campo_h", retangulo_png(bl, ba, 6, FUNDO, MUDO))
-    img("campo_f", retangulo_png(bl, ba, 6, FUNDO, ACENTO, 1.4))
-    img("campo_d", retangulo_png(bl, ba, 6, SUPERFICIE, LINHA))
-    img("campo_ro", retangulo_png(bl, ba, 6, SUPERFICIE2, LINHA_FORTE))
-    img("campo_ro_h", retangulo_png(bl, ba, 6, SUPERFICIE3, LINHA_FORTE))
+    img("campo", retangulo_png(cl, ba, 6, FUNDO, LINHA_FORTE, sobre=s))
+    img("campo_h", retangulo_png(cl, ba, 6, FUNDO, MUDO, sobre=s))
+    img("campo_f", retangulo_png(cl, ba, 6, FUNDO, ACENTO, 1.4, sobre=s))
+    img("campo_d", retangulo_png(cl, ba, 6, SUPERFICIE, LINHA, sobre=s))
+    img("campo_ro", retangulo_png(cl, ba, 6, SUPERFICIE2, LINHA_FORTE, sobre=s))
+    img("campo_ro_h", retangulo_png(cl, ba, 6, SUPERFICIE3, LINHA_FORTE, sobre=s))
+    # a seta da lista fica por cima do campo, que muda de cor: transparente
     img("seta", tracos_png(12, 8, [(2, 2, 6, 6), (6, 6, 10, 2)], MUDO, 1.6))
     img("seta_h", tracos_png(12, 8, [(2, 2, 6, 6), (6, 6, 10, 2)], TEXTO, 1.6))
     # cartão
-    img("cartao", retangulo_png(256, 256, 8, SUPERFICIE, LINHA))
+    img("cartao", retangulo_png(256, 256, 8, SUPERFICIE, LINHA, sobre=s))
     # abas: fundo da janela; a selecionada com a barra azul embaixo
-    img("aba", retangulo_png(bl, ba, 0, FUNDO))
-    img("aba_h", retangulo_png(bl, ba, 0, FUNDO, None, 1, LINHA_FORTE, 2))
-    img("aba_s", retangulo_png(bl, ba, 0, FUNDO, None, 1, ACENTO, 2))
+    img("aba", retangulo_png(bl, ba, 0, FUNDO, sobre=s))
+    img("aba_h", retangulo_png(bl, ba, 0, FUNDO, None, 1, LINHA_FORTE, 2, sobre=s))
+    img("aba_s", retangulo_png(bl, ba, 0, FUNDO, None, 1, ACENTO, 2, sobre=s))
     # caixa de marcar
-    img("caixa", caixa_png(16, False, MUDO, FUNDO))
-    img("caixa_h", caixa_png(16, False, TEXTO2, SUPERFICIE2))
-    img("caixa_m", caixa_png(16, True, MUDO, FUNDO))
-    img("caixa_d", caixa_png(16, False, APAGADO, FUNDO))
+    img("caixa", caixa_png(16, False, MUDO, FUNDO, sobre=s))
+    img("caixa_h", caixa_png(16, False, TEXTO2, SUPERFICIE2, sobre=s))
+    img("caixa_m", caixa_png(16, True, MUDO, FUNDO, sobre=s))
+    img("caixa_d", caixa_png(16, False, APAGADO, FUNDO, sobre=s))
     # barra de rolagem fina, sem setas
-    img("trilho_v", retangulo_png(10, 256, 0, FUNDO))
-    img("trilho_h", retangulo_png(256, 10, 0, FUNDO))
-    img("polegar_v", retangulo_png(8, 128, 4, LINHA_FORTE))
-    img("polegar_v_h", retangulo_png(8, 128, 4, MUDO))
-    img("polegar_h", retangulo_png(128, 8, 4, LINHA_FORTE))
-    img("polegar_h_h", retangulo_png(128, 8, 4, MUDO))
+    img("trilho_v", retangulo_png(10, 1024, 0, FUNDO, sobre=s))
+    img("trilho_h", retangulo_png(1024, 10, 0, FUNDO, sobre=s))
+    img("polegar_v", retangulo_png(8, 512, 4, LINHA_FORTE, sobre=s))
+    img("polegar_v_h", retangulo_png(8, 512, 4, MUDO, sobre=s))
+    img("polegar_h", retangulo_png(512, 8, 4, LINHA_FORTE, sobre=s))
+    img("polegar_h_h", retangulo_png(512, 8, 4, MUDO, sobre=s))
 
     if NOME_TEMA not in st.theme_names():
         st.theme_create(NOME_TEMA, parent="clam")
@@ -361,8 +406,9 @@ def _elementos(st: ttk.Style, i: Dict[str, tk.PhotoImage]) -> None:
        ("pressed", i["seta_h"]), sticky="", padding=(4, 0, 8, 0))
     ec("Card.border", "image", i["cartao"], border=10, padding=2, sticky="nsew",
        width=24, height=24)
+    # só a barra de baixo é borda: duas colagens por aba em vez de nove
     ec("Notebook.tab", "image", i["aba"], ("selected", i["aba_s"]),
-       ("active", i["aba_h"]), border=(4, 4, 4, 4), padding=0, sticky="nsew",
+       ("active", i["aba_h"]), border=(0, 0, 0, 2), padding=0, sticky="nsew",
        width=8, height=8)
     ec("Checkbutton.indicator", "image", i["caixa"],
        ("disabled", i["caixa_d"]), ("selected", i["caixa_m"]),
@@ -415,27 +461,14 @@ def _estilos(st: ttk.Style) -> None:
       selectbackground=ACENTO_FUNDO, selectforeground=TEXTO,
       insertcolor=TEXTO, font=f(9), focuscolor=FUNDO)
     c("TFrame", background=FUNDO)
-    c("Barra.TFrame", background=FUNDO)
+    # (os cartões do Painel são desenhados em canvas: ver `Cartao` no monitor)
     c("Card.TFrame", background=SUPERFICIE)
-    # dentro do cartão: mesma cor, sem moldura
-    c("Panel.TFrame", background=SUPERFICIE, borderwidth=0, relief="flat")
     c("TLabel", background=FUNDO, foreground=TEXTO)
     c("Mudo.TLabel", background=FUNDO, foreground=MUDO)
     c("Marca.TLabel", background=FUNDO, foreground=TEXTO, font=ft(11))
     c("Versao.TLabel", background=FUNDO, foreground=APAGADO, font=f(9))
     c("Status.TLabel", background=FUNDO, foreground=MUDO, font=fn(8))
     c("Estado.TLabel", background=FUNDO, foreground=MUDO, font=f(9, "bold"))
-    c("Secao.TLabel", background=FUNDO, foreground=TEXTO, font=ft(13))
-    # dentro de cartão
-    c("Panel.TLabel", background=SUPERFICIE, foreground=TEXTO)
-    c("Muted.TLabel", background=SUPERFICIE, foreground=MUDO)
-    c("Title.TLabel", background=SUPERFICIE, foreground=MUDO, font=f(8, "bold"))
-    c("Big.TLabel", background=SUPERFICIE, foreground=TEXTO, font=fd(44))
-    c("Gear.TLabel", background=SUPERFICIE, foreground=ACENTO, font=fd(44))
-    c("Value.TLabel", background=SUPERFICIE, foreground=TEXTO, font=fn(10))
-    c("Car.TLabel", background=SUPERFICIE, foreground=AVISO, font=ft(12))
-    c("CardRotulo.TLabel", background=SUPERFICIE, foreground=MUDO, font=f(7, "bold"))
-    c("CardValor.TLabel", background=SUPERFICIE, foreground=TEXTO, font=fn(15, "bold"))
 
     c("TButton", foreground=TEXTO, font=f(9), anchor="center")
     st.map("TButton", foreground=[("disabled", APAGADO)])
@@ -507,15 +540,46 @@ def _opcoes_tk(raiz: tk.Misc) -> None:
     o("*Toplevel.background", FUNDO)
 
 
-def ponto(widget: tk.Misc, cor: str, diametro: int = 10) -> tk.PhotoImage:
-    """Bolinha suavizada (os indicadores do Painel), guardada por cor."""
+def ponto(widget: tk.Misc, cor: str, diametro: int = 10,
+          sobre: Optional[str] = None) -> tk.PhotoImage:
+    """Bolinha suavizada (os indicadores do Painel), guardada por cor.
+    Com `sobre`, já composta sobre essa cor (opaca: desenha mais rápido)."""
     raiz = widget._root()
     cache = raiz.__dict__.setdefault("_tema_pontos", {})
-    chave = (cor, diametro)
+    chave = (cor, diametro, sobre)
     if chave not in cache:
         cache[chave] = _imagem(raiz, retangulo_png(diametro, diametro,
-                                                   diametro / 2.0, cor))
+                                                   diametro / 2.0, cor, sobre=sobre))
     return cache[chave]
+
+
+def cantos(widget: tk.Misc, raio: int = 8, preenchimento: str = SUPERFICIE,
+           borda: str = LINHA, sobre: str = FUNDO) -> Tuple[tk.PhotoImage, ...]:
+    """Os quatro cantos (noroeste, nordeste, sudoeste, sudeste) de um cartão
+    de cantos redondos e borda de 1 px, opacos, `raio` x `raio` cada — para
+    desenhar o cartão num canvas com retângulos e quatro imagens."""
+    raiz = widget._root()
+    cache = raiz.__dict__.setdefault("_tema_cantos", {})
+    chave = (raio, preenchimento, borda, sobre)
+    if chave not in cache:
+        lado = 2 * raio
+        px = _retangulo(lado, lado, raio, preenchimento, borda, sobre=sobre)
+        imagens = []
+        for x0, y0 in ((0, 0), (raio, 0), (0, raio), (raio, raio)):
+            pedaco = b"".join(px[(y * lado + x0) * 3:(y * lado + x0 + raio) * 3]
+                              for y in range(y0, y0 + raio))
+            imagens.append(_imagem(raiz, _png(raio, raio, pedaco, 3)))
+        cache[chave] = tuple(imagens)
+    return cache[chave]
+
+
+def fonte(widget: tk.Misc, spec: tuple) -> tkfont.Font:
+    """A fonte `spec` como objeto, para medir texto (guardada por janela)."""
+    raiz = widget._root()
+    cache = raiz.__dict__.setdefault("_tema_fontes", {})
+    if spec not in cache:
+        cache[spec] = tkfont.Font(root=raiz, font=spec)
+    return cache[spec]
 
 
 def menu(master, **kw) -> tk.Menu:

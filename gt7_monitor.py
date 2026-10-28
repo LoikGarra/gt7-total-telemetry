@@ -250,23 +250,134 @@ class RpmBar(tk.Canvas):
             self.itemconfigure(self._text, text=texto)
 
 
-class Led(tk.Canvas):
-    """Indicador redondo on/off para as flags (bolinha suavizada)."""
+class Texto:
+    """Um valor do Painel: texto de um canvas que só é reescrito quando muda
+    (reescrever os 45 valores a cada atualização é que pesava). Responde a
+    `cget("text")` como os rótulos que substituiu."""
 
-    def __init__(self, master, label: str):
-        super().__init__(master, width=196, height=22, bg=PANEL,
-                         highlightthickness=0, bd=0)
+    __slots__ = ("cv", "item", "_atual")
+
+    def __init__(self, cv: tk.Canvas, item: int):
+        self.cv, self.item, self._atual = cv, item, None
+
+    def definir(self, texto: str, cor: Optional[str] = None) -> None:
+        chave = (texto, cor)
+        if chave == self._atual:
+            return
+        self._atual = chave
+        if cor is None:
+            self.cv.itemconfigure(self.item, text=texto)
+        else:
+            self.cv.itemconfigure(self.item, text=texto, fill=cor)
+
+    def cget(self, opcao: str) -> str:
+        return self.cv.itemcget(self.item, "fill" if opcao == "foreground" else opcao)
+
+
+class Cartao(tk.Canvas):
+    """Um cartão do Painel num canvas só: o fundo de cantos redondos, o
+    título, os rótulos e os valores como textos do canvas, e as barras
+    embutidas.
+
+    Eram 121 widgets no Painel — no Windows, cada um é uma janela, e trocar
+    para a aba redesenhava todas, perto de 1 ms cada (197 ms por troca). Um
+    texto de canvas custa uma fração disso. Montagem de cima para baixo:
+    `self.y` é a altura já ocupada.
+    """
+
+    MX, MY = 16, 14             # margens internas
+    RAIO = 8
+
+    def __init__(self, master, titulo: str):
+        super().__init__(master, bg=BG, highlightthickness=0, bd=0,
+                         width=1, height=1)
+        self._embutidos = []      # (item, x): esticam até a margem direita
+        self._a_direita = []      # (item, distância da borda direita, y)
+        # fundo: dois retângulos em cruz, quatro bordas de 1 px, quatro cantos
+        self._fundo = [self.create_rectangle(0, 0, 0, 0, fill=PANEL, width=0)
+                       for _ in range(2)]
+        self._bordas = [self.create_rectangle(0, 0, 0, 0, fill=tema.LINHA, width=0)
+                        for _ in range(4)]
+        self._cantos = [self.create_image(0, 0, anchor="nw", image=img)
+                        for img in tema.cantos(self, self.RAIO, PANEL, tema.LINHA, BG)]
+        self.y = self.MY
+        self.rotulo(self.MX, self.y, titulo.upper(), tema.f(8, "bold"))
+        self.y += self.linha(tema.f(8, "bold")) + 8
+        self.bind("<Configure>", self._redimensionar)
+
+    # medidas
+    def linha(self, fonte) -> int:
+        return tema.fonte(self, fonte).metrics("linespace")
+
+    def largura(self, fonte, texto: str) -> int:
+        return tema.fonte(self, fonte).measure(texto)
+
+    def colunas(self, fonte, n: int) -> int:
+        """Largura de `n` caracteres, como o `width=` de um rótulo."""
+        return n * tema.fonte(self, fonte).measure("0")
+
+    # conteúdo
+    def rotulo(self, x, y, texto: str, fonte=None, cor: str = MUTED,
+               ancora: str = "nw") -> int:
+        """Texto fixo (etiqueta "rotulo": o inventário da interface lê)."""
+        return self.create_text(x, y, text=texto, anchor=ancora, fill=cor,
+                                font=fonte or tema.f(9), tags=("rotulo",))
+
+    def valor(self, x, y, fonte, cor: str = FG, ancora: str = "nw",
+              texto: str = "-") -> Texto:
+        return Texto(self, self.create_text(x, y, text=texto, anchor=ancora,
+                                            fill=cor, font=fonte))
+
+    def embutir(self, widget: tk.Widget, x: int, y: int, altura: int) -> None:
+        """Põe uma barra no cartão, esticada até a margem direita."""
+        item = self.create_window(x, y, window=widget, anchor="nw", height=altura,
+                                  width=max(1, int(self.cget("width")) - x - self.MX))
+        self._embutidos.append((item, x))
+
+    def prender_a_direita(self, item: int, distancia: int, y: float) -> None:
+        self._a_direita.append((item, distancia, y))
+
+    def fechar(self, largura: int) -> None:
+        """Fim da montagem: pede o tamanho do conteúdo."""
+        self.configure(width=largura, height=self.y + self.MY)
+
+    def _redimensionar(self, ev) -> None:
+        W, H, r = ev.width, ev.height, self.RAIO
+        self.coords(self._fundo[0], r, 0, W - r, H)
+        self.coords(self._fundo[1], 0, r, W, H - r)
+        for item, xy in zip(self._bordas, ((r, 0, W - r, 1), (r, H - 1, W - r, H),
+                                           (0, r, 1, H - r), (W - 1, r, W, H - r))):
+            self.coords(item, *xy)
+        for item, xy in zip(self._cantos, ((0, 0), (W - r, 0), (0, H - r),
+                                           (W - r, H - r))):
+            self.coords(item, *xy)
+        for item, x in self._embutidos:
+            self.itemconfigure(item, width=max(1, W - x - self.MX))
+        for item, distancia, y in self._a_direita:
+            self.coords(item, W - distancia, y)
+
+
+class Led:
+    """Indicador redondo on/off de uma flag, desenhado no cartão (era um
+    canvas por flag: 12 janelas a mais para redesenhar a cada troca de aba).
+    Ocupa 196 x 22 px a partir de (x, y)."""
+
+    LARGURA, ALTURA = 196, 22
+
+    def __init__(self, cv: tk.Canvas, x: int, y: int, label: str):
+        self.cv = cv
         self._estado = None
-        self._dot = self.create_image(8, 11, image=tema.ponto(self, tema.LINHA_FORTE))
-        self.create_text(20, 11, anchor="w", fill=MUTED, text=label,
-                         font=tema.f(9))
+        self._dot = cv.create_image(x + 8, y + 11, tags=("led",),
+                                    image=tema.ponto(cv, tema.LINHA_FORTE, sobre=PANEL))
+        cv.create_text(x + 20, y + 11, anchor="w", fill=MUTED, text=label,
+                       font=tema.f(9), tags=("rotulo",))
 
     def set(self, on: bool, color: str = GREEN):
         if (on, color) == self._estado:
             return
         self._estado = (on, color)
-        self.itemconfigure(self._dot, image=tema.ponto(
-            self, color if on else tema.LINHA_FORTE))
+        self.cv.itemconfigure(self._dot, image=tema.ponto(
+            self.cv, color if on else tema.LINHA_FORTE, sobre=PANEL))
 
 
 # --------------------------------------------------------------------------
@@ -279,8 +390,6 @@ class App(tk.Tk):
         self.geometry("1240x840")
         self.minsize(1000, 700)
         self.configure(bg=BG)
-        # textos do Painel: só reescreve o que mudou (ver `_txt`)
-        self._textos: Dict[Any, Any] = {}
 
         cfg = load_config()
         self.var_ip = tk.StringVar(value=ip or cfg.get("ip", ""))
@@ -298,6 +407,7 @@ class App(tk.Tk):
         self._csv_fields: list = []
         self._csv_rows = 0
         self._last_raw_update = 0.0
+        self._last_tree_update = 0.0
 
         # sessão
         self.recorder: Optional[ses.SessionRecorder] = None
@@ -398,120 +508,138 @@ class App(tk.Tk):
         self._build_all_fields(self.tab_all)
         self._build_raw(self.tab_raw)
 
-    def _card(self, master, title: str) -> ttk.Frame:
-        outer = ttk.Frame(master, style="Card.TFrame", padding=(14, 12))
-        ttk.Label(outer, text=title.upper(), style="Title.TLabel").pack(anchor="w",
-                                                                       pady=(0, 8))
-        return outer
-
     def _build_dashboard(self, root):
+        """Cinco cartões, cada um um canvas (ver `Cartao`). As medidas
+        repetem as dos rótulos de antes: largura em caracteres da fonte,
+        2 px acima e abaixo de cada linha."""
         root.columnconfigure(0, weight=3)
         root.columnconfigure(1, weight=2)
         root.rowconfigure(2, weight=1)
+        mudo, valor = tema.f(9), tema.fn(10)
+        # altura de uma linha de rótulo: a fonte + os 4 px de borda e folga
+        # que o rótulo do ttk tinha
+        alt = max(tema.fonte(root, f).metrics("linespace") for f in (mudo, valor)) + 4
 
         # --- velocidade / marcha -------------------------------------------
-        speed_card = self._card(root, "Velocidade e marcha")
-        speed_card.grid(row=0, column=0, sticky="nsew", padx=(0, 10), pady=(0, 10))
-        row = ttk.Frame(speed_card, style="Panel.TFrame")
-        row.pack(fill="x")
+        cv = Cartao(root, "Velocidade e marcha")
+        cv.grid(row=0, column=0, sticky="nsew", padx=(0, 10), pady=(0, 10))
+        x, grande = cv.MX, tema.fd(44)
+        fg_, fm = tema.fonte(cv, grande), tema.fonte(cv, mudo)
+        # números alinhados pela linha de base; a velocidade encosta à direita
+        # numa caixa de 3 dígitos (o "km/h" não dança quando ela muda)
+        base = cv.y + fg_.metrics("ascent")
+        y_peq = base + fm.metrics("descent")
+        x_vel = x + fg_.measure("888")
+        self.lbl_speed = cv.valor(x_vel, cv.y, grande, ancora="ne", texto="0")
+        cv.rotulo(x_vel + 6, y_peq, "km/h", ancora="sw")
+        larg_marcha = max(fg_.measure(c) for c in "NR8")
+        d_marcha = cv.MX + 10
+        self.lbl_gear = cv.valor(0, cv.y, grande, cor=BLUE, ancora="n", texto="N")
+        cv.prender_a_direita(self.lbl_gear.item, d_marcha + larg_marcha // 2, cv.y)
+        d_rot = d_marcha + larg_marcha + 8
+        cv.prender_a_direita(cv.rotulo(0, y_peq, "marcha", ancora="se"), d_rot, y_peq)
+        largura = x_vel + 6 + fm.measure("km/h") + 40 + d_rot + fm.measure("marcha")
+        cv.y += fg_.metrics("linespace") + 10
 
-        self.lbl_speed = ttk.Label(row, text="0", style="Big.TLabel")
-        self.lbl_speed.pack(side="left")
-        ttk.Label(row, text=" km/h", style="Muted.TLabel").pack(side="left",
-                                                               pady=(26, 0))
-        self.lbl_gear = ttk.Label(row, text="N", style="Gear.TLabel")
-        self.lbl_gear.pack(side="right", padx=(0, 10))
-        ttk.Label(row, text="marcha  ", style="Muted.TLabel").pack(side="right",
-                                                                  pady=(26, 0))
+        self.rpm_bar = RpmBar(cv)
+        cv.embutir(self.rpm_bar, x, cv.y, 24)
+        cv.y += 24 + 4
+        self.lbl_rpm_info = cv.valor(x, cv.y, mudo, cor=MUTED, texto="")
+        cv.y += cv.linha(mudo)
 
-        self.rpm_bar = RpmBar(speed_card)
-        self.rpm_bar.pack(fill="x", pady=(10, 4))
-        self.lbl_rpm_info = ttk.Label(speed_card, text="", style="Muted.TLabel")
-        self.lbl_rpm_info.pack(anchor="w")
-
+        col = cv.colunas(mudo, 11)
+        alt_b = max(18, alt)
         for label, attr, color in (("Acelerador", "bar_thr", GREEN),
                                    ("Freio", "bar_brk", RED),
                                    ("Embreagem", "bar_clu", BLUE)):
-            line = ttk.Frame(speed_card, style="Panel.TFrame")
-            line.pack(fill="x", pady=3)
-            ttk.Label(line, text=label, style="Muted.TLabel", width=11).pack(side="left")
-            bar = Bar(line, width=380, color=color)
-            bar.pack(side="left", fill="x", expand=True)
+            cv.y += 3
+            cv.rotulo(x, cv.y + alt_b / 2, label, ancora="w")
+            bar = Bar(cv, width=380, color=color)
+            cv.embutir(bar, x + col, cv.y + (alt_b - 18) // 2, 18)
             setattr(self, attr, bar)
+            cv.y += alt_b + 3
+        cv.fechar(max(largura, x + 520 + cv.MX, x + col + 380 + cv.MX))
 
         # --- corrida --------------------------------------------------------
-        race_card = self._card(root, "Corrida")
-        race_card.grid(row=0, column=1, sticky="nsew", pady=(0, 10))
+        cv = Cartao(root, "Corrida")
+        cv.grid(row=0, column=1, sticky="nsew", pady=(0, 10))
+        col = cv.colunas(mudo, 13)
         self.race_labels = {}
         for key, text in (("lap", "Volta"), ("cur", "Volta atual"),
                           ("last", "Última volta"), ("best", "Melhor volta"),
                           ("pos", "Posição"), ("tod", "Hora na pista")):
-            line = ttk.Frame(race_card, style="Panel.TFrame")
-            line.pack(fill="x", pady=2)
-            ttk.Label(line, text=text, style="Muted.TLabel", width=13).pack(side="left")
-            lbl = ttk.Label(line, text="-", style="Value.TLabel", width=16)
-            lbl.pack(side="left")
-            self.race_labels[key] = lbl
+            cv.y += 2
+            cv.rotulo(cv.MX, cv.y + alt / 2, text, ancora="w")
+            self.race_labels[key] = cv.valor(cv.MX + col, cv.y + alt / 2, valor,
+                                             ancora="w")
+            cv.y += alt + 2
+        cv.fechar(cv.MX + col + cv.colunas(valor, 16) + cv.MX)
 
         # --- motor ----------------------------------------------------------
-        eng_card = self._card(root, "Motor e combustível")
-        eng_card.grid(row=1, column=0, sticky="nsew", padx=(0, 10), pady=(0, 10))
-        grid = ttk.Frame(eng_card, style="Panel.TFrame")
-        grid.pack(fill="x")
+        cv = Cartao(root, "Motor e combustível")
+        cv.grid(row=1, column=0, sticky="nsew", padx=(0, 10), pady=(0, 10))
+        col = cv.colunas(mudo, 13)
+        celula = col + cv.colunas(valor, 24) + 24
         self.eng_labels = {}
         items = (("fuel", "Combustível"), ("boost", "Turbo"),
                  ("oilp", "Pressão óleo"), ("oilt", "Temp. óleo"),
                  ("watt", "Temp. água"), ("ride", "Altura"),
                  ("power", "Powertrain"), ("cat", "Categoria"))
+        topo = cv.y
         for i, (key, text) in enumerate(items):
             r, c = divmod(i, 2)
-            cell = ttk.Frame(grid, style="Panel.TFrame")
-            cell.grid(row=r, column=c, sticky="w", padx=(0, 24), pady=2)
-            ttk.Label(cell, text=text, style="Muted.TLabel", width=13).pack(side="left")
-            lbl = ttk.Label(cell, text="-", style="Value.TLabel", width=24)
-            lbl.pack(side="left")
-            self.eng_labels[key] = lbl
-
-        carro = ttk.Frame(eng_card, style="Panel.TFrame")
-        carro.pack(fill="x", pady=(8, 0))
-        ttk.Label(carro, text="Carro", style="Muted.TLabel", width=13).pack(side="left")
-        self.eng_labels["car"] = ttk.Label(carro, text="-", style="Car.TLabel")
-        self.eng_labels["car"].pack(side="left")
+            yc = topo + r * (alt + 4) + 2 + alt / 2
+            xc = cv.MX + c * celula
+            cv.rotulo(xc, yc, text, ancora="w")
+            self.eng_labels[key] = cv.valor(xc + col, yc, valor, ancora="w")
+        cv.y = topo + 4 * (alt + 4) + 8
+        carro = tema.ft(12)
+        alt_c = max(cv.linha(mudo), cv.linha(carro)) + 4
+        cv.rotulo(cv.MX, cv.y + alt_c / 2, "Carro", ancora="w")
+        self.eng_labels["car"] = cv.valor(cv.MX + col, cv.y + alt_c / 2, carro,
+                                          cor=tema.AVISO, ancora="w")
+        cv.y += alt_c
+        cv.fechar(cv.MX + 2 * celula + cv.MX)
 
         # --- flags ----------------------------------------------------------
-        flag_card = self._card(root, "Flags do simulador")
-        flag_card.grid(row=1, column=1, sticky="nsew", pady=(0, 10))
-        fg = ttk.Frame(flag_card, style="Panel.TFrame")
-        fg.pack(fill="both", expand=True)
+        cv = Cartao(root, "Flags do simulador")
+        cv.grid(row=1, column=1, sticky="nsew", pady=(0, 10))
         self.leds = {}
         for i, (_bit, name, label) in enumerate(proto.FLAGS):
-            led = Led(fg, label)
-            led.grid(row=i % 6, column=i // 6, sticky="w")
-            self.leds[name] = led
+            self.leds[name] = Led(cv, cv.MX + (i // 6) * Led.LARGURA,
+                                  cv.y + (i % 6) * Led.ALTURA, label)
+        colunas = (len(proto.FLAGS) + 5) // 6
+        cv.y += min(6, len(proto.FLAGS)) * Led.ALTURA
+        cv.fechar(cv.MX + colunas * Led.LARGURA + cv.MX)
 
         # --- pneus ----------------------------------------------------------
-        tyre_card = self._card(root, "Pneus e rodas")
-        tyre_card.grid(row=2, column=0, columnspan=2, sticky="nsew")
-        tg = ttk.Frame(tyre_card, style="Panel.TFrame")
-        tg.pack(fill="both", expand=True)
+        cv = Cartao(root, "Pneus e rodas")
+        cv.grid(row=2, column=0, columnspan=2, sticky="nsew")
+        titulo = tema.f(8, "bold")
         headers = ("", "Temp. (°C)", "Vel. sup. (km/h)", "Slip ratio",
                    "Susp. (mm)", "Raio (m)", "Piso")
-        for c, h in enumerate(headers):
-            ttk.Label(tg, text=h, style="Title.TLabel").grid(row=0, column=c,
-                                                             padx=10, pady=(0, 6),
-                                                             sticky="w")
-        self.tyre_labels = {}
         names = (("fl", "Diant. esquerdo"), ("fr", "Diant. direito"),
                  ("rl", "Tras. esquerdo"), ("rr", "Tras. direito"))
-        for r, (key, label) in enumerate(names, start=1):
-            ttk.Label(tg, text=label, style="Muted.TLabel").grid(row=r, column=0,
-                                                                padx=10, pady=2,
-                                                                sticky="w")
-            self.tyre_labels[key] = []
-            for c in range(1, len(headers)):
-                lbl = ttk.Label(tg, text="-", style="Value.TLabel", width=9)
-                lbl.grid(row=r, column=c, padx=10, pady=2, sticky="w")
-                self.tyre_labels[key].append(lbl)
+        # colunas como na grade de antes: a mais larga de cada uma + 10 px de
+        # cada lado
+        largs = [max(cv.largura(mudo, n) for _k, n in names)]
+        largs += [max(cv.largura(titulo, h), cv.colunas(valor, 9)) for h in headers[1:]]
+        xs, x = [], cv.MX - 10
+        for lg in largs:
+            xs.append(x + 10)
+            x += lg + 20
+        for c, h in enumerate(headers):
+            if h:
+                cv.rotulo(xs[c], cv.y, h, titulo)
+        cv.y += cv.linha(titulo) + 6
+        self.tyre_labels = {}
+        for key, label in names:
+            yc = cv.y + 2 + alt / 2
+            cv.rotulo(xs[0], yc, label, ancora="w")
+            self.tyre_labels[key] = [cv.valor(xs[c], yc, valor, ancora="w")
+                                     for c in range(1, len(headers))]
+            cv.y += alt + 4
+        cv.fechar(x - 10 + cv.MX)
 
     # ---------------------------------------------------------------- sessão
     def _build_sessao(self, root):
@@ -1779,7 +1907,13 @@ class App(tk.Tk):
         if aba == "Painel":
             self._update_dashboard(data)
         elif aba == "Todos os campos":
-            self._update_tree(data)
+            # A tabela inteira se redesenha a cada mudança (~30 ms aqui): 20
+            # vezes por segundo ocupava 64% do tempo da interface e deixava a
+            # troca de aba arrastada. 5 por segundo ainda se lê ao vivo.
+            now = time.monotonic()
+            if now - self._last_tree_update >= 0.2:
+                self._last_tree_update = now
+                self._update_tree(data)
         elif aba == "Bruto / hex":
             now = time.monotonic()
             if now - self._last_raw_update > 0.5:
@@ -1792,18 +1926,10 @@ class App(tk.Tk):
         except tk.TclError:
             return ""
 
-    def _txt(self, w, texto: str, cor: Optional[str] = None) -> None:
-        """Reescreve o rótulo só quando o texto (ou a cor) muda: refazer 45
-        rótulos a cada atualização era o que pesava no Painel. Só para os
-        rótulos que nada mais escreve (os do Painel)."""
-        chave = (texto, cor)
-        if self._textos.get(w) == chave:
-            return
-        self._textos[w] = chave
-        if cor is None:
-            w.configure(text=texto)
-        else:
-            w.configure(text=texto, foreground=cor)
+    @staticmethod
+    def _txt(w: Texto, texto: str, cor: Optional[str] = None) -> None:
+        """Valor do Painel: só é reescrito quando o texto (ou a cor) muda."""
+        w.definir(texto, cor)
 
     def _update_dashboard(self, d: Dict[str, Any]):
         t = self._txt
