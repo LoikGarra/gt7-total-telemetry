@@ -12,6 +12,90 @@ etiqueta `vX.Y.Z` com o resumo dela (`git tag -n9` lista todas).
 
 ---
 
+## 0.9.0 — 05/11/2026 — Mapa que segue o cursor e zoom nos gráficos
+
+Pedido (com um vídeo do app Traces): acompanhar com o mouse a linha do carro
+no mapa, com boa resolução dos limites da pista, e esticar os gráficos na
+horizontal para ver melhor a curva do acelerador e do freio.
+
+**Aba Voltas.** O mapa da volta saiu do meio da página rolável e ficou fixo à
+esquerda (num painel com divisória arrastável), ao lado dos gráficos:
+
+- os gráficos da volta (velocidade, pedais, lateral, rotação, temperaturas,
+  balanço) ficam ligados por uma `tkcharts.Sincronia`: mesmo trecho visível,
+  mesmo cursor, com os valores em cada gráfico;
+- o mapa se inscreve na mesma sincronia e põe uma seta no ponto do cursor,
+  apontando para onde o carro ia (rumo de alguns pontos antes a alguns
+  depois: amostra a amostra o ângulo tremia);
+- **Pista inteira** (como antes; passar o mouse no traçado move o cursor dos
+  gráficos) ou **Seguir o carro**: escala em px por metro (0,5 a 12; abre
+  mostrando ~120 m), carro no centro, barra de escala, asfalto e bordas do
+  mapa acumulado (um ponto a cada 2 m). No modo seguir a pista é desenhada
+  uma vez na escala e o cursor só move a vista (xview/yview);
+- linha colorida pelos pedais (verde acelerador, vermelho freio, quase branco
+  sem pedal — com isso a borda medida vai num cinza mais escuro, para não se
+  confundir) ou pela velocidade;
+- a estimativa do corredor sem mapa acumulado passou de 260 pontos por volta
+  (bordas em retas de 15 m numa volta de 4 km) para um a cada ~2 m, calculada
+  uma vez por sessão.
+
+**Zoom horizontal** em todo `GraficoLinhas` (Relatório e Estratégia também,
+cada gráfico por si): Ctrl + roda amplia no ponto do mouse, arrastar escolhe um
+trecho, Shift + roda anda, duplo clique volta; barra com −, o zoom atual, + e
+"Volta inteira" acima dos gráficos ligados. Ctrl/Shift + roda devolvem
+"break": a roda sozinha continua rolando a página. O eixo Y fica o da volta
+inteira (comparar trechos com a mesma escala).
+
+**Resolução.** Os canais da aba Voltas usam as amostras como vieram (60 por
+segundo, ~1 por metro; 5179 na volta de Road Atlanta) em vez da volta
+reamostrada em 320 pontos; a aba Comparar reamostra a 1 ponto por metro (era
+320 por volta). Para a tela, `decimar` guarda o menor e o maior de cada coluna
+de pixel, na ordem em que aparecem (os picos de freio ficam; média ou "um a
+cada tantos" os apagariam), com as pontas interpoladas exatamente na borda do
+trecho visível.
+
+**Desempenho** (Road Atlanta, 6 gráficos ligados + mapa):
+
+| | ms |
+|---|---|
+| mover o cursor, volta inteira | 53 → **14** |
+| mover o cursor, mapa seguindo o carro | 55 → **16** |
+| mover o cursor com zoom | 13 |
+| um passo de zoom (6 gráficos redesenhados) | 63 |
+| andar (Shift + roda) | 30 |
+| zoom do mapa | 19 |
+| montar a aba Voltas | 543 |
+| trocar para a aba Voltas | 109 (0.8.1: 97; 0.7.1: 130) |
+| montar a comparação (9 gráficos, 4042 pontos) | 678 |
+
+O que derrubou o cursor de 53 para 14 ms: o Tk redesenha os itens que cruzam a
+área que mudou, e uma linha grossa num item só é redesenhada INTEIRA. Num teste
+isolado, mover o cursor sobre uma linha de 1600 pontos de largura 2 custava 23
+ms; em itens de 64 pontos emendados (`linha_em_pedacos`), 1,2 ms. Trocar a
+junção redonda por "miter" ou "bevel" era pior (38 e 31 ms).
+
+A faixa de números (`Tiles`) escolhe quantas caixas cabem por linha (até 6):
+com o mapa ao lado, 6 caixas de 135 px encavalavam os valores. E `num` não
+escreve mais "-0,000" no zero do eixo.
+
+Testes: `tests/test_graficos.py` (26): `decimar` guarda picos e não vaza,
+`Sincronia` (limites, mínimo de 20 m, âncora do zoom, andar, um redesenho por
+ciclo ocioso, membros mortos saem), cursor de um gráfico nos outros, arrastar
+e duplo clique, Ctrl + roda amplia no mouse e não rola a página, linha em
+pedaços, mapa centrado no carro com a seta para a frente, escala e legenda
+presas na tela, mouse no traçado move o cursor, aba Voltas com tudo ligado e
+as amostras brutas. 203 testes em 3.14 e 3.13; o inventário da interface
+(referência da 0.7.1) sem nada faltando. Fumaça com cópias das sessões reais
+de Road Atlanta, Autopolis e Yas Marina (03/11), nos dois Pythons: 11 de 11;
+ao vivo com o simulador: 9 de 9.
+
+Visto com a sessão de Yas Marina: o desenho bate com o mapa (a volta 3 fica
+100% dentro do corredor), mas lá só 8% das bordas são medidas e o índice da
+comunidade não tem levantamento (`bundle: null`) — a faixa sai estreita (3,4 a
+3,8 m em trechos), com o carro rente à borda estimada.
+
+---
+
 ## 0.8.1 — 28/10/2026 — Troca de aba rápida de novo
 
 Queixa: depois do visual novo, a troca de abas ficou lenta, coisa que não

@@ -198,10 +198,34 @@ troca de aba e atualização ao vivo leves.
 | **Painel** | leitura ao vivo: velocidade, RPM com zona de alerta, marcha, pedais, corrida, motor, flags, pneus e nome do carro |
 | **Sessão** | abre e fecha sessões, escolhe quais voltas entram no relatório, importa e exporta, salva CSV da sessão ou de uma volta; "Mapa da pista..." mostra o mapa acumulado da pista |
 | **Relatório** | o relatório da sessão inteira, desenhado aqui dentro — sem abrir HTML |
-| **Voltas** | relatório de uma volta específica, escolhida num seletor |
-| **Comparar** | duas **voltas** sobrepostas — da mesma sessão ou de sessões diferentes — com delta acumulado e comentário opcional da IA |
+| **Voltas** | relatório de uma volta específica, escolhida num seletor, com o **mapa da volta fixo à esquerda** seguindo o cursor dos gráficos (ver abaixo) |
+| **Comparar** | duas **voltas** sobrepostas — da mesma sessão ou de sessões diferentes — com delta acumulado e comentário opcional da IA; gráficos com zoom e cursor ligados |
 | **Todos os campos** | os 102 campos do protocolo com offset, unidade e observação |
 | **Bruto / hex** | hex dump do pacote cifrado e do decifrado lado a lado |
+
+### Mapa que segue o cursor e zoom nos gráficos (aba Voltas)
+
+Passe o mouse em qualquer gráfico da volta: todos mostram o cursor no mesmo
+ponto, com os valores, e o mapa à esquerda põe uma seta onde o carro estava,
+apontando para onde ele ia.
+
+- **Pista inteira** mostra a volta toda; passar o mouse no traçado também move
+  o cursor dos gráficos.
+- **Seguir o carro** aproxima o mapa (uns 120 m na tela; **−/+** ou a roda do
+  mouse no mapa mudam o zoom) e o mantém centrado no carro, com o asfalto e as
+  bordas da pista do mapa acumulado. A borda medida pelos pneus aparece num
+  traço cinza; onde não há medida, a borda é estimada logo além de onde as
+  voltas passaram — pistas com poucas voltas (ou sem levantamento da
+  comunidade) ficam com a faixa estreita. O modo "Mapear limites" melhora isso.
+- **Cor da linha**: pelos pedais (verde acelerador, vermelho freio, branco sem
+  pedal) ou pela velocidade.
+
+Zoom horizontal nos gráficos (o mesmo em todos os da volta, e na aba
+Comparar): **Ctrl + roda** amplia no ponto do mouse, **arrastar** escolhe um
+trecho, **Shift + roda** anda para os lados, **duplo clique** volta à volta
+inteira — ou os botões **−**, **+** e **Volta inteira** acima dos gráficos. Os
+gráficos usam as amostras como vieram (60 por segundo, ~1 por metro), então
+ampliar mostra a modulação do pedal de verdade.
 
 Controles: **Congelar tela** pausa a atualização para inspecionar valores;
 **Gravar CSV** salva todos os pacotes que chegarem em `sessoes/`, enquanto

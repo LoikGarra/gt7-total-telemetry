@@ -11,7 +11,7 @@ from __future__ import annotations
 import threading
 import tkinter as tk
 from tkinter import ttk
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from . import ai
 from . import analysis as an
@@ -409,8 +409,47 @@ class PainelSessao(Rolavel):
 # ---------------------------------------------------------------------------
 # relatório de uma volta
 # ---------------------------------------------------------------------------
+def barra_zoom(pai, sinc: tc.Sincronia) -> ttk.Frame:
+    """Os controles do zoom dos gráficos ligados a `sinc`: −, o zoom atual,
+    +, "Volta inteira", e a dica dos atalhos do mouse."""
+    f = ttk.Frame(pai)
+    f.pack(fill="x", pady=(0, 4))
+    ttk.Button(f, text="−", width=3, command=lambda: sinc.zoom(1 / 1.5)).pack(side="left")
+    lbl = ttk.Label(f, text="100%", width=6, anchor="center")
+    lbl.pack(side="left", padx=4)
+    ttk.Button(f, text="+", width=3, command=lambda: sinc.zoom(1.5)).pack(side="left")
+    ttk.Button(f, text="Volta inteira", command=sinc.tudo).pack(side="left",
+                                                               padx=(8, 0))
+    ttk.Label(f, foreground=MUTED,
+              text="Ctrl + roda amplia no ponto do mouse · arraste para escolher "
+                   "um trecho · Shift + roda anda · duplo clique volta").pack(
+        side="left", padx=(12, 0))
+    sinc.ao_mudar(lambda pct: lbl.configure(text="%d%%" % pct))
+    return f
+
+
+def cores_pedais(acelerador: Sequence[float], freio: Sequence[float]) -> List[str]:
+    """A cor de cada ponto pelo pedal: freio (mesmo com acelerador junto),
+    acelerador, ou nenhum — as cores dos pedais nos gráficos."""
+    return [tc.SERIE[1] if b > 5 else (tc.SERIE[2] if a > 5 else tc.TINTA)
+            for a, b in zip(acelerador, freio)]
+
+
+LEGENDA_PEDAIS = [(tc.SERIE[2], "acelerador"), (tc.SERIE[1], "freio"),
+                  (tc.TINTA, "sem pedal")]
+
+
 class PainelVoltas(ttk.Frame):
-    """Escolhe uma volta e mostra o detalhe só dela."""
+    """Escolhe uma volta e mostra o detalhe só dela.
+
+    À esquerda, fixo, o mapa da volta: segue o cursor dos gráficos de canais,
+    todos ligados por uma `Sincronia` (mesmo trecho, mesmo cursor, zoom
+    junto). À direita, rolando, os números, os canais e o resto. Os canais
+    usam as amostras como vieram (60 por segundo, ~1 por metro), não a volta
+    reamostrada em 320 pontos: com zoom, é a resolução que importa.
+    """
+
+    LARGURA_MAPA = 360
 
     def __init__(self, master):
         super().__init__(master)
@@ -424,18 +463,109 @@ class PainelVoltas(ttk.Frame):
         self.cb.bind("<<ComboboxSelected>>", lambda _e: self._desenhar())
         self.lbl = ttk.Label(topo, foreground=MUTED, text="")
         self.lbl.pack(side="left")
-        self.area = Rolavel(self)
-        self.area.pack(fill="both", expand=True)
+
+        corpo = ttk.Panedwindow(self, orient="horizontal")
+        corpo.pack(fill="both", expand=True)
+        lado = ttk.Frame(corpo, padding=(0, 0, 10, 0))
+        ttk.Label(lado, text="Traçado da volta", font=tema.ft(13)).pack(
+            anchor="w", pady=(2, 6))
+        barra = ttk.Frame(lado)
+        barra.pack(fill="x", pady=(0, 6))
+        self.btn_inteira = ttk.Button(barra, text="Pista inteira",
+                                      command=lambda: self._modo_mapa(False))
+        self.btn_inteira.pack(side="left")
+        self.btn_seguir = ttk.Button(barra, text="Seguir o carro",
+                                     command=lambda: self._modo_mapa(True))
+        self.btn_seguir.pack(side="left", padx=(6, 0))
+        ttk.Button(barra, text="+", width=3,
+                   command=lambda: self._zoom_mapa(1.5)).pack(side="right")
+        ttk.Button(barra, text="−", width=3,
+                   command=lambda: self._zoom_mapa(1 / 1.5)).pack(side="right",
+                                                                   padx=(6, 4))
+        cor = ttk.Frame(lado)
+        cor.pack(fill="x", pady=(0, 6))
+        ttk.Label(cor, text="Cor da linha:").pack(side="left")
+        self.var_cor = tk.StringVar(value="Pedais")
+        cb_cor = ttk.Combobox(cor, textvariable=self.var_cor, width=12,
+                              state="readonly", values=["Pedais", "Velocidade"])
+        cb_cor.pack(side="left", padx=(6, 0))
+        cb_cor.bind("<<ComboboxSelected>>", lambda _e: self._plotar_mapa())
+        self.mapa = tc.MapaPista(lado, altura=420, unidade=" km/h")
+        self.mapa.configure(width=self.LARGURA_MAPA)
+        self.mapa.pack(fill="both", expand=True)
+        ttk.Label(lado, foreground=MUTED, wraplength=self.LARGURA_MAPA,
+                  justify="left",
+                  text="Passe o mouse nos gráficos: o mapa mostra onde o carro "
+                       "estava e para onde apontava. Roda do mouse no mapa: "
+                       "zoom. Na pista inteira, passar o mouse no traçado move "
+                       "o cursor dos gráficos.").pack(anchor="w", pady=(6, 0))
+        self.area = Rolavel(corpo)
+        corpo.add(lado, weight=0)
+        corpo.add(self.area, weight=1)
         self.sessao: Optional[Session] = None
         self._voltas: List[Any] = []
+        self.sinc = tc.Sincronia()
+        self.mapa.ligar(self.sinc)
+        self._mapa_dados: Optional[Tuple[Dict[str, List[float]], Any]] = None
+        self._corr: Optional[Tuple[int, Any]] = None
+        self._modo_mapa(False)
+
+    # ---- mapa ----------------------------------------------------------------
+    def _modo_mapa(self, seguir: bool) -> None:
+        self.btn_seguir.configure(style="Accent.TButton" if seguir else "TButton")
+        self.btn_inteira.configure(style="TButton" if seguir else "Accent.TButton")
+        self.mapa.seguir(seguir)
+
+    def _zoom_mapa(self, fator: float) -> None:
+        self.mapa.ampliar_mapa(fator)
+        self._modo_mapa(True)
+
+    def _corredor(self):
+        """O corredor da sessão, calculado uma vez por sessão (trocar de
+        volta não muda a pista). Na estimativa sem mapa acumulado, um ponto a
+        cada ~2 m — com o mapa seguindo o carro de perto, 260 pontos numa
+        volta de 4 km davam bordas em retas de 15 m."""
+        if self.sessao is None:
+            return None
+        if self._corr is None or self._corr[0] != id(self.sessao):
+            voltas = self.sessao.voltas_incluidas or self.sessao.voltas
+            total = max((v.distancia_m for v in voltas), default=0.0)
+            n = max(260, min(2500, int(total / 2)))
+            self._corr = (id(self.sessao), _corredor_da_sessao(self.sessao, n=n))
+        return self._corr[1]
+
+    def _plotar_mapa(self) -> None:
+        if not self._mapa_dados:
+            self.mapa.plotar([], [])
+            return
+        b, corr = self._mapa_dados
+        pontos = list(zip(b["pos_x"], b["pos_z"]))
+        # uma marca a cada 5 m de pneu fora (amostra a amostra, um trecho
+        # fora daria dezenas de círculos empilhados)
+        fora, ultima = [], -1e9
+        for k, d_ in enumerate(b["dist_m"]):
+            if b["off_track"][k] > 0.5 and d_ - ultima >= 5.0:
+                fora.append(pontos[k])
+                ultima = d_
+        if self.var_cor.get() == "Velocidade":
+            self.mapa.plotar(pontos, b["speed_kmh"], tc.RAMPA_SEQ, corr,
+                             marcas=fora, dist=b["dist_m"])
+        else:
+            self.mapa.plotar(pontos, b["speed_kmh"], corredor=corr, marcas=fora,
+                             dist=b["dist_m"],
+                             cores=cores_pedais(b["throttle"], b["brake"]),
+                             legenda=LEGENDA_PEDAIS)
 
     def mostrar(self, sessao: Optional[Session]):
         self.sessao = sessao
         self.area.limpar()
+        self._corr = None
         self._voltas = [v for v in (sessao.voltas if sessao else []) if v.amostras]
         if not self._voltas:
             self.cb.configure(values=[])
             self.var_volta.set("")
+            self._mapa_dados = None
+            self._plotar_mapa()
             ttk.Label(self.area.corpo, foreground=MUTED,
                       text="Nenhuma volta carregada.").pack(anchor="w", pady=20)
             return
@@ -485,47 +615,49 @@ class PainelVoltas(ttk.Frame):
             ("marchas", "Trocas de marcha", str(met["trocas_marcha"])),
         ])
 
-        canais = ["speed_kmh", "throttle", "brake", "pos_x", "pos_z", "sway",
-                  "rpm", "gear", "off_track"] + ["tyre_temp_" + r for r in an.RODAS]
-        d = an.reamostrar(v, canais, n=320)
+        # As amostras como vieram, não reamostradas: com zoom, ~1 ponto por
+        # metro mostra o pedal que 320 pontos por volta alisavam.
+        canais = ["dist_m", "speed_kmh", "throttle", "brake", "pos_x", "pos_z",
+                  "sway", "rpm", "off_track"] + ["tyre_temp_" + r for r in an.RODAS]
+        d = {c: v.canal(c) for c in canais}
         dist = d["dist_m"]
-        pontos = list(zip(d["pos_x"], d["pos_z"]))
-        corr = _corredor_da_sessao(self.sessao) if self.sessao else None
-        fora = [(d["pos_x"][k], d["pos_z"][k]) for k in range(len(dist))
-                if d["off_track"][k] > 0.5]
-
-        self.area.titulo("Traçado da volta")
-        m = tc.MapaPista(self.area.corpo, titulo="Velocidade", altura=360,
-                         unidade=" km/h")
-        self.area.grafico(m)
-        m.plotar(pontos, d["speed_kmh"], tc.RAMPA_SEQ, corr, marcas=fora)
+        # gráficos novos, sincronia nova (a de antes ficava com os mortos)
+        self.mapa.ligar(None)
+        self.sinc = tc.Sincronia()
+        self.mapa.ligar(self.sinc)
+        self._mapa_dados = (d, self._corredor())
+        self._plotar_mapa()
 
         self.area.titulo("Canais")
+        barra_zoom(self.area.corpo, self.sinc)
+        s = self.sinc
         g1 = tc.GraficoLinhas(self.area.corpo, titulo="Velocidade", rot_x="m",
-                              rot_y="km/h", casas=0, altura=230)
+                              rot_y="km/h", casas=0, altura=210, sincronia=s)
         self.area.grafico(g1)
         g1.plotar(dist, [("Velocidade", tc.SERIE[0], d["speed_kmh"])])
 
         g2 = tc.GraficoLinhas(self.area.corpo, titulo="Pedais", rot_x="m",
-                              rot_y="%", casas=0, altura=210, faixa_y=(0, 100))
+                              rot_y="%", casas=0, altura=200, faixa_y=(0, 100),
+                              sincronia=s)
         self.area.grafico(g2)
         g2.plotar(dist, [("Acelerador", tc.SERIE[2], d["throttle"]),
                          ("Freio", tc.SERIE[1], d["brake"])])
 
         g3 = tc.GraficoLinhas(self.area.corpo, titulo="Aceleração lateral",
-                              rot_x="m", rot_y="m/s²", altura=200,
-                              linha_zero=True)
+                              rot_x="m", rot_y="m/s²", altura=180,
+                              linha_zero=True, sincronia=s)
         self.area.grafico(g3)
         g3.plotar(dist, [("Lateral", tc.SERIE[0], d["sway"])])
 
         g4 = tc.GraficoLinhas(self.area.corpo, titulo="Rotação e marcha",
-                              rot_x="m", rot_y="rpm", casas=0, altura=200)
+                              rot_x="m", rot_y="rpm", casas=0, altura=180,
+                              sincronia=s)
         self.area.grafico(g4)
         g4.plotar(dist, [("RPM", tc.SERIE[3], d["rpm"])])
 
         g5 = tc.GraficoLinhas(self.area.corpo,
                               titulo="Temperatura dos pneus nesta volta",
-                              rot_x="m", rot_y="°C", altura=230)
+                              rot_x="m", rot_y="°C", altura=210, sincronia=s)
         self.area.grafico(g5)
         g5.plotar(dist, [(an.RODA_LABEL[r], tc.CORES_RODA[r],
                           d["tyre_temp_" + r]) for r in an.RODAS])
@@ -559,7 +691,7 @@ class PainelVoltas(ttk.Frame):
             gb = tc.GraficoLinhas(self.area.corpo,
                                   titulo="Sub (–) / sobre-esterço (+)",
                                   rot_x="m", rot_y="°/s", altura=200,
-                                  linha_zero=True)
+                                  linha_zero=True, sincronia=self.sinc)
             self.area.grafico(gb)
             gb.plotar([d_ for d_, _g in bal["pontos"]],
                       [("Balanço", tc.SERIE[1], [g for _d, g in bal["pontos"]])])
@@ -1007,15 +1139,20 @@ class PainelComparar(ttk.Frame):
         total = min(vA.distancia_m, vB.distancia_m)
         canais = ["speed_kmh", "throttle", "brake", "t_ms", "sway"] + \
                  ["tyre_temp_" + r for r in an.RODAS]
-        dA = an.reamostrar(vA, canais, n=320, dist_total=total)
-        dB = an.reamostrar(vB, canais, n=320, dist_total=total)
+        # Um ponto por metro (eram 320 por volta, 12 m entre eles numa volta
+        # de 4 km): com zoom, o pedal de A e o de B se separam de verdade.
+        n = max(320, min(8000, int(total)))
+        dA = an.reamostrar(vA, canais, n=n, dist_total=total)
+        dB = an.reamostrar(vB, canais, n=n, dist_total=total)
         dist = dA["dist_m"]
 
         self.area.titulo("Volta a volta, ponto a ponto")
+        sinc = tc.Sincronia()
+        barra_zoom(self.area.corpo, sinc)
         delta = [(dA["t_ms"][i] - dB["t_ms"][i]) / 1000.0 for i in range(len(dist))]
         gd = tc.GraficoLinhas(self.area.corpo, titulo="Delta acumulado (A − B)",
                               rot_x="m", rot_y="s", casas=3, altura=230,
-                              linha_zero=True)
+                              linha_zero=True, sincronia=sinc)
         self.area.grafico(gd)
         gd.plotar(dist, [("A − B", tc.SERIE[2], delta)])
         self.area.nota("Subindo, A está perdendo para B naquele trecho; "
@@ -1029,7 +1166,7 @@ class PainelComparar(ttk.Frame):
             g = tc.GraficoLinhas(self.area.corpo, titulo=titulo, rot_x="m",
                                  rot_y=un, casas=casas, altura=210,
                                  faixa_y=faixa,
-                                 linha_zero=(canal == "sway"))
+                                 linha_zero=(canal == "sway"), sincronia=sinc)
             self.area.grafico(g)
             g.plotar(dist, [("A", tc.SERIE[0], dA[canal]),
                             ("B", tc.SERIE[1], dB[canal])])
@@ -1037,7 +1174,7 @@ class PainelComparar(ttk.Frame):
         self.area.titulo("Térmica dos pneus nas duas voltas")
         for r in an.RODAS:
             g = tc.GraficoLinhas(self.area.corpo, titulo=an.RODA_LABEL[r],
-                                 rot_x="m", rot_y="°C", altura=190)
+                                 rot_x="m", rot_y="°C", altura=190, sincronia=sinc)
             self.area.grafico(g)
             g.plotar(dist, [("A", tc.SERIE[0], dA["tyre_temp_" + r]),
                             ("B", tc.SERIE[1], dB["tyre_temp_" + r])])

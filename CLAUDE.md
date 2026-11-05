@@ -62,6 +62,12 @@ Para investigar: `GT7_LOG=DEBUG`; o log fica em `logs/`.
 - Cada widget é uma janela do Windows: ~1 ms a cada troca de aba. Muitos
   rótulos num lugar só → textos de um canvas (`Cartao` e `Texto` no Painel,
   `tkcharts.Tiles`), com a etiqueta `rotulo` para o inventário ler.
+- Linha longa no canvas: `tkcharts.linha_em_pedacos` (itens de 64 pontos). O
+  Tk redesenha inteiro todo item que cruza a área mudada: o cursor sobre uma
+  linha de 1600 pontos num item só custava 23 ms por movimento.
+- Gráficos com o mesmo eixo X (distância na volta) dividem uma
+  `tkcharts.Sincronia` (zoom e cursor); o `MapaPista` entra com `ligar()`.
+  Dados entram inteiros; `decimar` reduz para a tela guardando os picos.
 - Versão em `gt7/__init__.py` (aparece no título da janela e no log).
   Cada entrega ao usuário sobe a versão — correção: PATCH (0.7.1 → 0.7.2);
   recurso novo: MINOR (0.7.x → 0.8.0) — com entrada `## X.Y.Z — data —
