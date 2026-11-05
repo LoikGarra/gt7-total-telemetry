@@ -1,8 +1,60 @@
 {
+ "BMW M6 GT3 Sprint Model '16|Spa 24h Layout": {
+  "Racing Soft": {
+   "g": 2.0721,
+   "voltas": 6
+  }
+ },
+ "BMW M6 GT3 Sprint Model '16|Suzuka Circuit": {
+  "Racing Soft": {
+   "g": 2.2042,
+   "voltas": 5
+  }
+ },
+ "BMW M6 GT3 Sprint Model '16|Yas Marina Circuit": {
+  "Racing Soft": {
+   "g": 1.9865,
+   "voltas": 4
+  }
+ },
+ "Jaguar F-type Gr.3|Spa 24h Layout": {
+  "Racing Soft": {
+   "g": 2.0411,
+   "voltas": 6
+  }
+ },
+ "Jaguar F-type Gr.3|Suzuka Circuit": {
+  "Racing Soft": {
+   "g": 2.1174,
+   "voltas": 10
+  }
+ },
+ "Jaguar F-type Gr.3|Yas Marina Circuit": {
+  "Racing Soft": {
+   "g": 1.9231,
+   "voltas": 4
+  }
+ },
  "Nissan GT-R Gr.4|Michelin Raceway Road Atlanta": {
   "Racing Soft": {
    "g": 1.8862,
    "voltas": 12
+  }
+ },
+ "Subaru BRZ GT300 '21|Suzuka Circuit": {
+  "Comfort Soft": {
+   "g": 2.2557,
+   "voltas": 10
+  },
+  "Racing Soft": {
+   "g": 2.2164,
+   "voltas": 5
+  }
+ },
+ "Toyota GR Supra Racing Concept '18|Suzuka Circuit": {
+  "Racing Soft": {
+   "g": 2.1357,
+   "voltas": 5
   }
  }
 }
