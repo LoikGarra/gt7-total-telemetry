@@ -555,20 +555,27 @@ class GraficoLinhas(Base):
 class MapaPista(Base):
     """Traçado colorido por um canal, dentro dos limites estimados do asfalto.
 
-    Dois modos. "Pista inteira": a pista cabe no quadro (o desenho de
-    sempre). "Seguir o carro": a escala vira pixels por metro (`ampliar_mapa`,
-    ou a roda do mouse) e a vista anda com o cursor da `Sincronia` ligada
-    (`ligar`), com o carro no centro — a seta mostra para onde ele aponta.
-    No modo seguir tudo é desenhado UMA vez na escala e o cursor só move a
-    vista (xview/yview): redesenhar a pista inteira a cada movimento do mouse
-    custaria dezenas de ms. Na pista inteira, passar o mouse sobre o traçado
-    move o cursor dos gráficos ligados.
+    Três modos. "inteira": a pista cabe no quadro (o desenho de sempre).
+    "seguir": a escala vira pixels por metro e a vista anda com o cursor da
+    `Sincronia` ligada (`ligar`), com o carro no centro — a seta mostra para
+    onde ele aponta. "livre": a mesma escala, mas a vista fica onde a pessoa
+    a deixou (arrastando com o botão do meio, ou ampliando no ponto do
+    mouse a partir da pista inteira); a seta continua andando com o cursor.
+
+    Roda do mouse: zoom no ponto da pista sob o mouse. Botão do meio: arrasta
+    a pista (e solta o mapa do carro). Na pista inteira e na vista livre,
+    passar o mouse sobre o traçado move o cursor dos gráficos ligados.
+
+    Fora da pista inteira tudo é desenhado UMA vez na escala e o cursor só
+    move a vista (xview/yview): redesenhar a pista inteira a cada movimento
+    do mouse custaria dezenas de ms.
 
     Cores: `valores` numa rampa (velocidade, temperatura) ou `cores` prontas
-    por ponto (pedais), com a `legenda` [(cor, texto)].
+    por ponto (pedais), com a `legenda` [(cor, texto)]. `marcas`: círculos
+    vermelhos onde o carro estava fora da pista.
     """
 
-    ESCALA_MIN, ESCALA_MAX = 0.5, 12.0     # px por metro no modo seguir
+    ESCALA_MIN, ESCALA_MAX = 0.1, 12.0     # px por metro (seguir e livre)
     VISTA_M = 120.0                        # o que o modo seguir mostra ao abrir
 
     def __init__(self, master, titulo="", altura=320, unidade="", casas=0):
@@ -587,14 +594,21 @@ class MapaPista(Base):
         self.modo = "inteira"
         self.escala: Optional[float] = None
         self.sinc: Optional[Sincronia] = None
-        self._centro: Optional[Tuple[float, float]] = None   # metros
+        # avisado quando o mouse muda o modo (os botões da aba acompanham)
+        self.ao_mudar_modo: Optional[Callable[[str], None]] = None
+        self._centro: Optional[Tuple[float, float]] = None   # o carro (m)
+        self._vista: Optional[Tuple[float, float]] = None    # meio da tela (m)
         self._T: Callable[[Tuple[float, float]], Tuple[float, float]] = lambda p: p
-        self._tela: List[Tuple[float, float]] = []
+        self._transf = (1.0, 0.0, 0.0, 0.0, 0.0)   # k, x0, z0, dx, dz de _T
+        self._tela: List[Tuple[float, float]] = []  # pontos já no canvas
         self._origem = (0.0, 0.0)          # canto da vista, para os fixos
         self._do_mapa = False              # o cursor veio do mouse no mapa
         self.bind("<Motion>", self._hover)
         self.bind("<Leave>", self._saiu)
         self.bind("<MouseWheel>", self._roda)
+        self.bind("<ButtonPress-2>", self._agarrou)
+        self.bind("<B2-Motion>", self._arrastou)
+        self.bind("<ButtonRelease-2>", self._soltou)
 
     def plotar(self, pontos, valores, rampa=None, corredor=None, faixa=None,
                marcas=None, titulo=None, dist=None, cores=None, legenda=None):
@@ -621,6 +635,7 @@ class MapaPista(Base):
             sinc.inscrever(self)
 
     def seguir(self, sim: bool = True) -> None:
+        """Seguir o carro (True) ou a pista inteira (False)."""
         self.modo = "seguir" if sim else "inteira"
         self._redesenhar()
 
@@ -629,13 +644,28 @@ class MapaPista(Base):
             return self.escala
         W = self.winfo_width() or 400
         H = self.winfo_height() or self._alt
-        return max(self.ESCALA_MIN, min(self.ESCALA_MAX, min(W, H) / self.VISTA_M))
+        return self._limitar(min(W, H) / self.VISTA_M)
+
+    def _limitar(self, k: float) -> float:
+        return max(self.ESCALA_MIN, min(self.ESCALA_MAX, k))
+
+    def _mudar_modo(self, modo: str) -> None:
+        if modo != self.modo:
+            self.modo = modo
+            if self.ao_mudar_modo:
+                self.ao_mudar_modo(modo)
 
     def ampliar_mapa(self, fator: float) -> None:
-        """Mais perto (fator > 1) ou mais longe; passa para o modo seguir."""
-        self.escala = max(self.ESCALA_MIN, min(self.ESCALA_MAX,
-                                               self.escala_atual() * fator))
-        self.modo = "seguir"
+        """Mais perto (fator > 1) ou mais longe, em torno do meio da tela;
+        da pista inteira, passa a seguir o carro."""
+        W = self.winfo_width() or 400
+        H = self.winfo_height() or self._alt
+        meio = self._mundo(self.canvasx(W / 2.0), self.canvasy(H / 2.0))
+        self.escala = self._limitar(self.escala_atual() * fator)
+        if self.modo == "inteira":
+            self._mudar_modo("seguir")
+        elif self.modo == "livre":
+            self._vista = meio
         self._redesenhar()
 
     # ---- membro da sincronia ------------------------------------------------
@@ -667,10 +697,10 @@ class MapaPista(Base):
         self._tela = []
         if W < 60 or H < 60 or len(self.pontos) < 3:
             return
-        if self.modo == "seguir":
-            self._desenhar_seguindo(W, H)
-        else:
+        if self.modo == "inteira":
             self._desenhar_inteira(W, H)
+        else:
+            self._desenhar_na_escala(W, H)
         self.create_polygon(0, 0, 0, 0, 0, 0, fill=tema.ACENTO, outline="#ffffff",
                             width=1.5, tags=("carro",), state="hidden")
         cursor = self.sinc.cursor if self.sinc else None
@@ -695,6 +725,7 @@ class MapaPista(Base):
         dz = topo + (H - topo - base - (z1 - z0) * k) / 2
         T = lambda p: ((p[0] - x0) * k + dx, (p[1] - z0) * k + dz)
         self._T = T
+        self._transf = (k, x0, z0, dx, dz)
 
         if self.titulo:
             self.create_text(10, 13, anchor="w", text=self.titulo, fill=TINTA,
@@ -703,11 +734,14 @@ class MapaPista(Base):
         self._tela = [T(p) for p in self.pontos]
         self._legenda(10, H - 16, W - 20, ())
 
-    def _desenhar_seguindo(self, W: int, H: int) -> None:
+    def _desenhar_na_escala(self, W: int, H: int) -> None:
+        """Modos seguir e livre: o mundo em px por metro, a vista rolando."""
         k = self.escala_atual()
         T = lambda p: (p[0] * k, p[1] * k)
         self._T = T
+        self._transf = (k, 0.0, 0.0, 0.0, 0.0)
         self._cena(T, 3)
+        self._tela = [T(p) for p in self.pontos]
         b = self.bbox("all")
         if b:
             # folga de uma tela em volta: o carro na borda da pista ainda
@@ -731,7 +765,10 @@ class MapaPista(Base):
         ox, oy = self.canvasx(0), self.canvasy(0)
         self.move("fixo", ox, oy)
         self._origem = (ox, oy)
-        self._centrar(self._centro or self.pontos[0])
+        if self.modo == "livre" and self._vista:
+            self._centrar(self._vista)
+        else:
+            self._centrar(self._centro or self.pontos[0])
 
     def _cores_segmentos(self) -> List[str]:
         n = len(self.pontos) - 1
@@ -803,6 +840,16 @@ class MapaPista(Base):
         self.create_oval(ini[0] - 4, ini[1] - 4, ini[0] + 4, ini[1] + 4,
                          fill=SUP, outline=TINTA, width=2)
 
+    TEXTO_MARCAS = "pneus fora"     # 2+ pneus fora do asfalto e da zebra
+
+    def _marca_na_legenda(self, x: float, y: float, tags) -> float:
+        """O círculo vermelho e o que ele quer dizer; devolve onde terminou."""
+        self.create_oval(x, y - 4, x + 8, y + 4, outline=CRITICO, width=2, tags=tags)
+        item = self.create_text(x + 12, y, anchor="w", text=self.TEXTO_MARCAS,
+                                fill=MUDO, font=tema.f(8), tags=tags)
+        b = self.bbox(item)
+        return b[2] if b else x + 70
+
     def _legenda(self, lx: float, ly: float, lw: float, tags) -> None:
         if self.cores and self.legenda:
             x = lx
@@ -813,6 +860,8 @@ class MapaPista(Base):
                                         fill=MUDO, font=tema.f(8), tags=tags)
                 b = self.bbox(item)
                 x = (b[2] if b else x + 60) + 14
+            if self.marcas:
+                self._marca_na_legenda(x, ly - 2, tags)
             return
         if self.cores:
             return
@@ -826,6 +875,8 @@ class MapaPista(Base):
         self.create_text(lx + lw, ly - 12, anchor="e",
                          text="%s%s" % (num(v1, self.casas), self.unidade),
                          fill=MUDO, font=tema.fn(8), tags=tags)
+        if self.marcas:
+            self._marca_na_legenda(lx + lw / 2.0 - 40, ly - 12, tags)
         for i in range(passos):
             cx = lx + lw * i / passos
             self.create_rectangle(cx, ly - 5, cx + lw / passos + 1, ly + 1,
@@ -861,36 +912,60 @@ class MapaPista(Base):
         self.itemconfigure("carro", state="normal")
         self.tag_raise("carro")
 
-    def _centrar(self, pos: Tuple[float, float]) -> None:
-        """Leva a vista para `pos` (m) no centro, e os itens fixos junto."""
+    def _centrar(self, pos: Tuple[float, float],
+                 tela: Optional[Tuple[float, float]] = None) -> None:
+        """Leva a vista para `pos` (m) ficar no ponto `tela` da janela (o
+        meio, se não for dito), e os itens fixos junto."""
         W = self.winfo_width() or 400
         H = self.winfo_height() or self._alt
+        tx, ty = tela if tela else (W / 2.0, H / 2.0)
         cx, cy = self._T(pos)
         sr = [float(v) for v in str(self.cget("scrollregion")).split()]
         if len(sr) != 4 or sr[2] <= sr[0] or sr[3] <= sr[1]:
             return
-        self.xview_moveto((cx - W / 2.0 - sr[0]) / (sr[2] - sr[0]))
-        self.yview_moveto((cy - H / 2.0 - sr[1]) / (sr[3] - sr[1]))
+        self.xview_moveto((cx - tx - sr[0]) / (sr[2] - sr[0]))
+        self.yview_moveto((cy - ty - sr[1]) / (sr[3] - sr[1]))
+        self._mover_fixos()
+        self._vista = self._mundo(self.canvasx(W / 2.0), self.canvasy(H / 2.0))
+
+    def _mover_fixos(self) -> None:
+        """Escala, legenda e título ficam parados na tela quando a vista anda."""
         ox, oy = self.canvasx(0), self.canvasy(0)
         self.move("fixo", ox - self._origem[0], oy - self._origem[1])
         self._origem = (ox, oy)
         self.tag_raise("fixo")
 
+    def _mundo(self, cx: float, cy: float) -> Tuple[float, float]:
+        """O ponto da pista (m) num ponto do canvas — o inverso de `_T`."""
+        k, x0, z0, dx, dz = self._transf
+        return (cx - dx) / k + x0, (cy - dz) / k + z0
+
     # ---- mouse --------------------------------------------------------------
     def _hover(self, ev):
-        """Na pista inteira, o ponto do traçado mais perto do mouse vira o
-        cursor dos gráficos ligados."""
-        if (self.modo != "inteira" or self.sinc is None or not self._tela
+        """Na pista inteira e na vista livre, o ponto do traçado mais perto
+        do mouse vira o cursor dos gráficos ligados. Seguindo o carro, não:
+        o mapa andaria junto com o mouse."""
+        if (self.modo == "seguir" or self.sinc is None or not self._tela
                 or len(self.dist) < 2):
             return
+        mx, my = self.canvasx(ev.x), self.canvasy(ev.y)
+        n = min(len(self._tela), len(self.dist))
+        # de 4 em 4 e depois os vizinhos: uma volta tem ~5000 pontos
         melhor, d2 = -1, 30.0 ** 2
-        for i, (px, py) in enumerate(self._tela):
-            d = (px - ev.x) ** 2 + (py - ev.y) ** 2
+        for i in range(0, n, 4):
+            px, py = self._tela[i]
+            d = (px - mx) ** 2 + (py - my) ** 2
             if d < d2:
                 melhor, d2 = i, d
-        if melhor >= 0 and melhor < len(self.dist):
-            self._do_mapa = True
-            self.sinc.mover_cursor(self.dist[melhor])
+        if melhor < 0:
+            return
+        for i in range(max(0, melhor - 4), min(n, melhor + 5)):
+            px, py = self._tela[i]
+            d = (px - mx) ** 2 + (py - my) ** 2
+            if d <= d2:
+                melhor, d2 = i, d
+        self._do_mapa = True
+        self.sinc.mover_cursor(self.dist[melhor])
 
     def _saiu(self, _ev=None):
         if self._do_mapa and self.sinc is not None:
@@ -898,8 +973,49 @@ class MapaPista(Base):
             self.sinc.mover_cursor(None)
 
     def _roda(self, ev):
-        self.ampliar_mapa(1.25 ** (ev.delta / 120.0))
+        """Zoom no ponto da pista sob o mouse (ele fica parado na tela). Da
+        pista inteira, a vista fica solta ali; seguindo o carro, continua
+        seguindo — o próximo movimento do cursor volta a centrar no carro."""
+        if len(self.pontos) < 3:
+            return "break"
+        alvo = self._mundo(self.canvasx(ev.x), self.canvasy(ev.y))
+        base = self._transf[0] if self.modo == "inteira" else self.escala_atual()
+        self.escala = self._limitar(base * 1.25 ** (ev.delta / 120.0))
+        if self.modo == "inteira":
+            self._mudar_modo("livre")
+        self._redesenhar()
+        self._centrar(alvo, (ev.x, ev.y))
         return "break"
+
+    def _agarrou(self, ev):
+        """Botão do meio: começa a arrastar a pista. Solta o mapa do carro."""
+        if len(self.pontos) < 3:
+            return
+        if self.modo == "inteira":
+            # a mesma escala e o mesmo lugar, agora numa vista que rola
+            W = self.winfo_width() or 400
+            H = self.winfo_height() or self._alt
+            self._vista = self._mundo(W / 2.0, H / 2.0)
+            self.escala = self._limitar(self._transf[0])
+            self._mudar_modo("livre")
+            self._redesenhar()
+        else:
+            self._mudar_modo("livre")
+        self.configure(cursor="fleur")
+        self.scan_mark(ev.x, ev.y)
+
+    def _arrastou(self, ev):
+        if self.modo != "livre":
+            return
+        self.scan_dragto(ev.x, ev.y, gain=1)
+        self._mover_fixos()
+
+    def _soltou(self, _ev=None):
+        self.configure(cursor="")
+        if self.modo == "livre":
+            W = self.winfo_width() or 400
+            H = self.winfo_height() or self._alt
+            self._vista = self._mundo(self.canvasx(W / 2.0), self.canvasy(H / 2.0))
 
 
 class GraficoBarras(Base):

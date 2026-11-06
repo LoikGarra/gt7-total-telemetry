@@ -211,9 +211,16 @@ apontando para onde ele ia.
 
 - **Pista inteira** mostra a volta toda; passar o mouse no traçado também move
   o cursor dos gráficos.
-- **Seguir o carro** aproxima o mapa (uns 120 m na tela; **−/+** ou a roda do
-  mouse no mapa mudam o zoom) e o mantém centrado no carro, com o asfalto e as
-  bordas da pista do mapa acumulado. A borda medida pelos pneus aparece num
+- **Seguir o carro** aproxima o mapa (uns 120 m na tela) e o mantém centrado no
+  carro, com o asfalto e as bordas da pista do mapa acumulado.
+- **Roda do mouse no mapa**: zoom no ponto da pista para onde o mouse aponta
+  (**−/+** ampliam em torno do meio). **Botão do meio** (a roda apertada) e
+  arrastar: move a pista e solta o mapa do carro — a seta continua andando com
+  o cursor dos gráficos, e o mouse sobre o traçado move o cursor; "Seguir o
+  carro" volta a centrar.
+- **Círculos vermelhos**: onde o carro estava com 2 ou mais pneus fora do
+  asfalto e da zebra (grama, terra, areia — o piso que o jogo manda por pneu),
+  um a cada 5 m. A borda medida pelos pneus aparece num
   traço cinza; onde não há medida, a borda é estimada logo além de onde as
   voltas passaram — pistas com poucas voltas (ou sem levantamento da
   comunidade) ficam com a faixa estreita. O modo "Mapear limites" melhora isso.

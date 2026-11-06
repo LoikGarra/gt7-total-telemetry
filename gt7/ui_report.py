@@ -496,9 +496,13 @@ class PainelVoltas(ttk.Frame):
         ttk.Label(lado, foreground=MUTED, wraplength=self.LARGURA_MAPA,
                   justify="left",
                   text="Passe o mouse nos gráficos: o mapa mostra onde o carro "
-                       "estava e para onde apontava. Roda do mouse no mapa: "
-                       "zoom. Na pista inteira, passar o mouse no traçado move "
-                       "o cursor dos gráficos.").pack(anchor="w", pady=(6, 0))
+                       "estava e para onde apontava. No mapa: roda = zoom no "
+                       "ponto do mouse; botão do meio (roda apertada) arrasta a "
+                       "pista e solta o mapa do carro (\"Seguir o carro\" volta "
+                       "a centrar). Solto ou na pista inteira, o mouse no "
+                       "traçado move o cursor dos gráficos. Círculos vermelhos: "
+                       "2 ou mais pneus fora do asfalto e da zebra."
+                  ).pack(anchor="w", pady=(6, 0))
         self.area = Rolavel(corpo)
         corpo.add(lado, weight=0)
         corpo.add(self.area, weight=1)
@@ -508,17 +512,23 @@ class PainelVoltas(ttk.Frame):
         self.mapa.ligar(self.sinc)
         self._mapa_dados: Optional[Tuple[Dict[str, List[float]], Any]] = None
         self._corr: Optional[Tuple[int, Any]] = None
+        self.mapa.ao_mudar_modo = self._botoes_modo
         self._modo_mapa(False)
 
     # ---- mapa ----------------------------------------------------------------
+    def _botoes_modo(self, modo: str) -> None:
+        """Destaca o botão do modo do mapa; com a vista solta, nenhum."""
+        self.btn_seguir.configure(style="Accent.TButton" if modo == "seguir"
+                                  else "TButton")
+        self.btn_inteira.configure(style="Accent.TButton" if modo == "inteira"
+                                   else "TButton")
+
     def _modo_mapa(self, seguir: bool) -> None:
-        self.btn_seguir.configure(style="Accent.TButton" if seguir else "TButton")
-        self.btn_inteira.configure(style="TButton" if seguir else "Accent.TButton")
         self.mapa.seguir(seguir)
+        self._botoes_modo(self.mapa.modo)
 
     def _zoom_mapa(self, fator: float) -> None:
-        self.mapa.ampliar_mapa(fator)
-        self._modo_mapa(True)
+        self.mapa.ampliar_mapa(fator)          # o mapa avisa se mudou o modo
 
     def _corredor(self):
         """O corredor da sessão, calculado uma vez por sessão (trocar de

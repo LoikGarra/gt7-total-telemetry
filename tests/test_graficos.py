@@ -379,6 +379,120 @@ class Mapa(ComTk):
         m._hover(types.SimpleNamespace(x=-500, y=-500))      # longe: nada
         self.assertIsNone(s.cursor)
 
+    def _no_mouse(self, m, ev):
+        """O ponto da pista (m) que está sob o mouse."""
+        return m._mundo(m.canvasx(ev.x), m.canvasy(ev.y))
+
+    def test_roda_amplia_no_ponto_do_mouse(self):
+        _s, m, pontos, _d = self._mapa(False)
+        modos = []
+        m.ao_mudar_modo = modos.append
+        px, py = m._T(pontos[200])
+        ev = types.SimpleNamespace(x=px, y=py, delta=360)
+        antes = self._no_mouse(m, ev)
+        k0 = m._transf[0]
+        self.assertEqual(m._roda(ev), "break")
+        self.raiz.update()
+        self.assertEqual(m.modo, "livre")          # da pista inteira: solta
+        self.assertEqual(modos, ["livre"])
+        self.assertAlmostEqual(m._transf[0], k0 * 1.25 ** 3, delta=1e-6)
+        depois = self._no_mouse(m, ev)
+        self.assertAlmostEqual(depois[0], antes[0], delta=0.5)   # metros
+        self.assertAlmostEqual(depois[1], antes[1], delta=0.5)
+        # de novo, noutro ponto, já na vista livre
+        ev2 = types.SimpleNamespace(x=40, y=60, delta=120)
+        antes = self._no_mouse(m, ev2)
+        m._roda(ev2)
+        depois = self._no_mouse(m, ev2)
+        self.assertAlmostEqual(depois[0], antes[0], delta=0.5)
+        self.assertAlmostEqual(depois[1], antes[1], delta=0.5)
+
+    def test_roda_seguindo_continua_seguindo(self):
+        s, m, _p, dist = self._mapa(True)
+        s.mover_cursor(dist[100])
+        ev = types.SimpleNamespace(x=50, y=70, delta=120)
+        antes = self._no_mouse(m, ev)
+        m._roda(ev)
+        self.assertEqual(m.modo, "seguir")
+        depois = self._no_mouse(m, ev)
+        self.assertAlmostEqual(depois[0], antes[0], delta=0.5)
+        s.mover_cursor(dist[300])                    # o cursor volta a mandar
+        cx = m.canvasx(m.winfo_width() / 2.0)
+        self.assertAlmostEqual(cx, m._T(m.pontos[300])[0], delta=2)
+
+    def test_arrastar_com_o_botao_do_meio_solta_o_mapa(self):
+        s, m, pontos, dist = self._mapa(True)
+        modos = []
+        m.ao_mudar_modo = modos.append
+        s.mover_cursor(dist[100])
+        self.raiz.update()
+        x0, y0 = m.canvasx(0), m.canvasy(0)
+        m._agarrou(types.SimpleNamespace(x=200, y=200))
+        self.assertEqual(m.cget("cursor"), "fleur")
+        m._arrastou(types.SimpleNamespace(x=150, y=260))
+        m._soltou(types.SimpleNamespace(x=150, y=260))
+        self.assertEqual(modos, ["livre"])
+        self.assertEqual(m.cget("cursor"), "")
+        self.assertAlmostEqual(m.canvasx(0) - x0, 50, delta=1)     # a pista andou
+        self.assertAlmostEqual(m.canvasy(0) - y0, -60, delta=1)
+        # o cursor dos gráficos move a seta, não a vista
+        vista = (m.canvasx(0), m.canvasy(0))
+        s.mover_cursor(dist[400])
+        self.raiz.update()
+        self.assertEqual((m.canvasx(0), m.canvasy(0)), vista)
+        c = m.coords("carro")
+        self.assertAlmostEqual(c[0], m._T(pontos[400])[0], delta=12)
+        # a escala e a legenda continuam na tela
+        for item in m.find_withtag("fixo"):
+            b = m.bbox(item)
+            self.assertGreaterEqual(b[0], m.canvasx(0) - 1)
+            self.assertLessEqual(b[3], m.canvasy(m.winfo_height()) + 1)
+        # "Seguir o carro" volta a centrar
+        m.seguir(True)
+        s.mover_cursor(dist[500])
+        self.raiz.update()
+        self.assertAlmostEqual(m.canvasx(m.winfo_width() / 2.0),
+                               m._T(pontos[500])[0], delta=2)
+
+    def test_arrastar_da_pista_inteira_mantem_o_desenho(self):
+        _s, m, pontos, _d = self._mapa(False)
+        antes = m._T(pontos[123])                   # na tela, na pista inteira
+        m._agarrou(types.SimpleNamespace(x=100, y=100))
+        self.raiz.update()
+        self.assertEqual(m.modo, "livre")
+        depois = m._T(pontos[123])
+        tela = (depois[0] - m.canvasx(0), depois[1] - m.canvasy(0))
+        self.assertAlmostEqual(tela[0], antes[0], delta=1.5)
+        self.assertAlmostEqual(tela[1], antes[1], delta=1.5)
+        m._soltou()
+
+    def test_com_o_mapa_solto_o_mouse_no_tracado_move_o_cursor(self):
+        s, m, pontos, dist = self._mapa(True)
+        m._agarrou(types.SimpleNamespace(x=100, y=100))
+        m._soltou()
+        px, py = m._T(pontos[60])
+        m._hover(types.SimpleNamespace(x=px - m.canvasx(0), y=py - m.canvasy(0)))
+        self.assertAlmostEqual(s.cursor, dist[60])
+        # seguindo o carro, não (o mapa andaria junto com o mouse)
+        m.seguir(True)
+        s.mover_cursor(None)
+        m._hover(types.SimpleNamespace(x=10, y=10))
+        self.assertIsNone(s.cursor)
+
+    def test_legenda_explica_os_circulos(self):
+        _s, m, pontos, _d = self._mapa(False)
+        m.plotar(pontos, [0] * len(pontos), marcas=[pontos[10]],
+                 cores=[tc.SERIE[2]] * len(pontos),
+                 legenda=[(tc.SERIE[2], "acelerador")])
+        textos = [m.itemcget(i, "text") for i in m.find_all() if m.type(i) == "text"]
+        self.assertIn(tc.MapaPista.TEXTO_MARCAS, textos)
+        m.plotar(pontos, list(range(len(pontos))), marcas=[pontos[10]])  # rampa
+        textos = [m.itemcget(i, "text") for i in m.find_all() if m.type(i) == "text"]
+        self.assertIn(tc.MapaPista.TEXTO_MARCAS, textos)
+        m.plotar(pontos, list(range(len(pontos))))                        # sem marcas
+        textos = [m.itemcget(i, "text") for i in m.find_all() if m.type(i) == "text"]
+        self.assertNotIn(tc.MapaPista.TEXTO_MARCAS, textos)
+
     def test_sem_cursor_a_seta_some(self):
         s, m, _p, dist = self._mapa(False)
         s.mover_cursor(dist[10])
@@ -425,6 +539,20 @@ class AbaVoltas(ComTk):
         self.raiz.update()
         self.assertEqual(p.mapa.modo, "seguir")
         self.assertIs(p.mapa.sinc, p.sinc)
+        # os botões acompanham o modo, inclusive quando o mouse o muda
+        self.assertEqual(str(p.btn_seguir.cget("style")), "Accent.TButton")
+        p.mapa._agarrou(types.SimpleNamespace(x=50, y=50))
+        p.mapa._soltou()
+        self.assertEqual(p.mapa.modo, "livre")
+        self.assertEqual(str(p.btn_seguir.cget("style")), "TButton")
+        self.assertEqual(str(p.btn_inteira.cget("style")), "TButton")
+        p._zoom_mapa(1.5)                        # + na vista solta: continua solta
+        self.assertEqual(p.mapa.modo, "livre")
+        p._modo_mapa(False)
+        self.assertEqual(str(p.btn_inteira.cget("style")), "Accent.TButton")
+        p._zoom_mapa(1.5)                        # + na pista inteira: segue o carro
+        self.assertEqual(p.mapa.modo, "seguir")
+        self.assertEqual(str(p.btn_seguir.cget("style")), "Accent.TButton")
 
     def test_cores_dos_pedais(self):
         from gt7 import ui_report

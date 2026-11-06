@@ -12,6 +12,50 @@ etiqueta `vX.Y.Z` com o resumo dela (`git tag -n9` lista todas).
 
 ---
 
+## 0.10.0 — 05/11/2026 — Arrastar o mapa e zoom no ponto do mouse
+
+Pedidos depois de testar a 0.9.0: o que são as bolinhas vermelhas no mapa;
+mover o mapa à vontade (com a roda apertada), independente do cursor dos
+gráficos; e zoom no ponto da pista para onde o mouse aponta.
+
+**As bolinhas** são as marcas de saída de pista que o mapa do Relatório já
+tinha: 2 ou mais pneus fora do asfalto e da zebra (`off_track`, do piso que o
+jogo manda por pneu), uma a cada 5 m. Não estavam explicadas em lugar nenhum;
+agora a legenda do mapa traz "pneus fora" sempre que há marcas (inclusive no
+Relatório), e o texto de ajuda da aba Voltas diz o que são.
+
+**Terceiro modo do mapa, "livre"**: a mesma escala em px por metro, mas a
+vista fica onde a pessoa a deixou; a seta continua andando com o cursor dos
+gráficos, e passar o mouse no traçado move o cursor (como na pista inteira —
+seguindo o carro isso não vale: o mapa andaria junto com o mouse).
+
+- **Botão do meio** arrasta a pista (`scan_mark`/`scan_dragto`) e solta o mapa
+  do carro. Da pista inteira, a vista passa para a escala do encaixe, no mesmo
+  lugar, sem pulo.
+- **Roda**: zoom no ponto sob o mouse (ele fica parado na tela; fica ~2 px de
+  arredondamento depois de 9 cliques). Da pista inteira, solta o mapa ali;
+  seguindo o carro, continua seguindo (o próximo movimento do cursor volta a
+  centrar no carro); solto, continua solto.
+- **−/+** ampliam em torno do meio da tela, sem mudar o modo (da pista
+  inteira, passam a seguir o carro, como antes). "Seguir o carro" volta a
+  centrar.
+- Os botões da aba acompanham o modo, inclusive quando o mouse o muda
+  (`MapaPista.ao_mudar_modo`); solto, nenhum fica destacado.
+- Escala mínima de 0,5 para 0,1 px/m: afastando com a roda dá para ver a pista
+  inteira mesmo no modo livre.
+
+Desempenho (Road Atlanta): arrastar 3,7 ms por movimento; roda no mapa 20 ms;
+mouse no traçado com o mapa solto 13,5 ms (já movendo o cursor dos 6
+gráficos; busca do ponto mais perto de 4 em 4 e depois os vizinhos).
+
+Testes: 6 novos em `test_graficos.py` (zoom no ponto do mouse partindo da
+pista inteira e seguindo, arrastar solta o mapa e o cursor só move a seta,
+arrastar da pista inteira sem pulo, mouse no traçado com o mapa solto, legenda
+das marcas) e a aba Voltas com os botões seguindo o modo. Conferido também por
+eventos do Tk de verdade (`<MouseWheel>`, `<ButtonPress-2>`, `<B2-Motion>`).
+
+---
+
 ## 0.9.0 — 05/11/2026 — Mapa que segue o cursor e zoom nos gráficos
 
 Pedido (com um vídeo do app Traces): acompanhar com o mouse a linha do carro
