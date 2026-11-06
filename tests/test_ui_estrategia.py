@@ -62,7 +62,6 @@ class PainelDaEstrategia(unittest.TestCase):
         p = self.p
         p.var_voltas.set("27")
         p.var_pmin.set("0")
-        p.var_pmax.set("2")
         p.var_parada.set("33,4")          # vírgula, como se digita no Brasil
         p.var_var_parada.set("0")
         p._pneus[MACIO]["vida"].set("14")
@@ -282,9 +281,59 @@ class PainelDaEstrategia(unittest.TestCase):
     def test_erro_de_regulamento_aparece(self):
         self._preencher_como_nas_fotos()
         self.p.var_pmin.set("40")
-        self.p.var_pmax.set("40")
         res = self.p.calcular_agora()
         self.assertIn("erro", res)
+
+    # ---- as paradas saem da conta (0.12.0) ----------------------------------
+    def test_nao_pede_maximo_de_paradas(self):
+        textos = [str(w.cget("text")) for w in _widgets(self.p)
+                  if w.winfo_class() == "TLabel"]
+        self.assertNotIn("Paradas no máximo:", textos)
+        self.assertIn("Paradas obrigatórias:", textos)
+        self._preencher_como_nas_fotos()
+        self.assertIsNone(self.p.montar_corrida().paradas_max)
+        self.assertNotIn("paradas_max", self.p.estado())
+        self.assertIn("a conta decide", self.p.lbl_prova.cget("text"))
+
+    def test_descricao_curta_cabe_na_tabela(self):
+        d = ui_report._descrever_curto
+        self.assertEqual(d({"stints": [(MACIO, 9), (MACIO, 10), (MACIO, 8)]}),
+                         "9 → 10 → 8 %s" % MACIO)
+        self.assertEqual(d({"stints": [(MACIO, 12), (MEDIO, 15)]}),
+                         "12 %s → 15 %s" % (MACIO, MEDIO))
+        self.assertEqual(d({"stints": [(MACIO, 1), (MEDIO, 2), (MACIO, 3)]}),
+                         "1 %s → 2 %s → 3 %s" % (MACIO, MEDIO, MACIO))
+
+    def test_preferencia_antiga_com_maximo_e_ignorada(self):
+        p = self._painel_com_memoria({"Road Atlanta": {"paradas_max": "1",
+                                                       "paradas_min": "1"}})
+        try:
+            p.mostrar(self.macio)
+            c = p.montar_corrida()
+            self.assertIsNone(c.paradas_max)
+            self.assertEqual(c.paradas_min, 1)
+        finally:
+            p.destroy()
+
+    def test_a_conta_decide_quantas_paradas(self):
+        # só o macio, caindo 1 s por volta (acumulando) desde a 2ª, e parada
+        # de 8 s: a melhor tem mais paradas do que o antigo máximo padrão (2)
+        # deixaria (à mão: 6 paradas, ~87 s de perda contra 125 s com 2)
+        p = self.p
+        p.var_voltas.set("27")
+        p.var_pmin.set("0")
+        p.var_parada.set("8")
+        p.var_var_parada.set("0")
+        p._pneus[MACIO]["vida"].set("")
+        p._pneus[MACIO]["queda_volta"].set("2")
+        p._pneus[MACIO]["queda_s"].set("1")
+        res = p.calcular_agora()
+        self.assertGreaterEqual(res["melhor"]["paradas"], 3)
+        self.raiz.update()
+        textos = [w.cget("text") for w in _widgets(self.p.area.corpo)
+                  if w.winfo_class() == "TLabel"]
+        self.assertTrue(any("a conta sobe o número de paradas" in str(t)
+                            for t in textos))
 
 
 if __name__ == "__main__":

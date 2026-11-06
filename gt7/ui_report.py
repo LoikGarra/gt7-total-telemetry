@@ -1290,6 +1290,34 @@ def _tempo_prova(s: float) -> str:
 
 
 _TIPOS_PROVA = ["Voltas", "Tempo"]
+
+
+def _descrever_curto(estrategia: Dict[str, Any]) -> str:
+    """'9 → 10 → 8 Racing Soft → 15 Racing Medium': o pneu escrito uma vez
+    por sequência. Com 3 ou 4 paradas, o nome inteiro em cada stint não
+    cabia na coluna da tabela."""
+    partes: List[str] = []
+    atual, voltas = None, []
+    for composto, n in estrategia["stints"]:
+        if composto != atual and atual is not None:
+            partes.append("%s %s" % (" → ".join(voltas), atual))
+            voltas = []
+        atual = composto
+        voltas.append(str(n))
+    partes.append("%s %s" % (" → ".join(voltas), atual))
+    return " → ".join(partes)
+
+
+def _texto_finalistas(res: Dict[str, Any], corrida: est.Corrida) -> str:
+    """Quantas estratégias, de quantas a quantas paradas, e a prova."""
+    p0, p1 = res.get("paradas_testadas", (0, 0))
+    paradas = ("%d parada(s)" % p0 if p0 == p1
+               else "de %d a %d paradas" % (p0, p1))
+    return ("%d estratégias viáveis, %s — a conta sobe o número de paradas "
+            "enquanto o tempo ainda pode melhorar; as %d melhores foram para o "
+            "Monte Carlo (3000 provas cada). Prova: %s."
+            % (res["n_candidatas"], paradas, len(res["finalistas"]),
+               corrida.resumo()))
 _ROTULO_MODO = dict(est.MODOS_EXTRA)
 _MODO_DO_ROTULO = {v: k for k, v in _ROTULO_MODO.items()}
 _ROTULO_FORMA = {"auto": "pelos dados", "constante": "constante",
@@ -1343,7 +1371,6 @@ class PainelEstrategia(ttk.Frame):
         self.var_voltas = tk.StringVar(value="27")
         self.var_duracao = tk.StringVar(value="60")
         self.var_pmin = tk.StringVar(value="0")
-        self.var_pmax = tk.StringVar(value="2")
         self.var_parada = tk.StringVar(value="30")
         self.var_var_parada = tk.StringVar(value="0,5")
         self.var_tanque = tk.StringVar(value="100")
@@ -1354,7 +1381,6 @@ class PainelEstrategia(ttk.Frame):
             ("Voltas", self.var_voltas, 5),
             ("Duração (min)", self.var_duracao, 6),
             ("Paradas obrigatórias", self.var_pmin, 4),
-            ("Paradas no máximo", self.var_pmax, 4),
             ("Tempo de cada parada (s)", self.var_parada, 7),
             ("± variação da parada (s)", self.var_var_parada, 5),
             ("Tanque (L)", self.var_tanque, 6),
@@ -1450,8 +1476,10 @@ class PainelEstrategia(ttk.Frame):
         tempo = self._por_tempo()
         self.ent_voltas.state(["disabled"] if tempo else ["!disabled"])
         self.ent_duracao.state(["!disabled"] if tempo else ["disabled"])
-        nota = ("Tempo de cada parada = tudo que ela custa contra uma volta sem "
-                "parar (entrar, trocar, abastecer, sair).")
+        nota = ("Quantas paradas fazer, a conta decide; informe só o mínimo que "
+                "o regulamento obriga (0 se não há). Tempo de cada parada = tudo "
+                "que ela custa contra uma volta sem parar (entrar, trocar, "
+                "abastecer, sair).")
         if tempo:
             nota += ("  Por tempo: a prova acaba na primeira passagem pela linha "
                      "depois que o tempo zera; quantas voltas cabem sai da conta.")
@@ -1471,7 +1499,7 @@ class PainelEstrategia(ttk.Frame):
             "tipo": "tempo" if self._por_tempo() else "voltas",
             "duracao_min": self.var_duracao.get(),
             "voltas": self.var_voltas.get(), "paradas_min": self.var_pmin.get(),
-            "paradas_max": self.var_pmax.get(), "parada": self.var_parada.get(),
+            "parada": self.var_parada.get(),
             "variacao_parada": self.var_var_parada.get(),
             "tanque": self.var_tanque.get(), "consumo": self.var_mcons.get(),
             "desgaste": self.var_mdesg.get(),
@@ -1494,7 +1522,6 @@ class PainelEstrategia(ttk.Frame):
         for chave, var in (("voltas", self.var_voltas),
                            ("duracao_min", self.var_duracao),
                            ("paradas_min", self.var_pmin),
-                           ("paradas_max", self.var_pmax),
                            ("parada", self.var_parada),
                            ("variacao_parada", self.var_var_parada),
                            ("tanque", self.var_tanque),
@@ -1764,9 +1791,9 @@ class PainelEstrategia(ttk.Frame):
                 abs(_numero(e["desvio"].get(), nome + " (±)"))))
         return est.Corrida(
             voltas, duracao_s=duracao_s,
+            # Quantas paradas fazer, a conta decide (pelo ritmo de cada pneu,
+            # o consumo e o tempo de parada): o regulamento só dá o mínimo.
             paradas_min=_numero(self.var_pmin.get(), "Paradas obrigatórias",
-                                inteiro=True),
-            paradas_max=_numero(self.var_pmax.get(), "Paradas no máximo",
                                 inteiro=True),
             compostos_disponiveis=sorted(self._modelos),
             compostos_obrigatorios=sorted(obrig),
@@ -1943,14 +1970,11 @@ class PainelEstrategia(ttk.Frame):
                  ).pack(anchor="w", padx=10, pady=(0, 8))
 
         self.area.titulo("Todas as finalistas")
-        self.area.nota("%d estratégias viáveis; as %d melhores foram para o "
-                       "Monte Carlo (3000 provas cada). Prova: %s."
-                       % (res["n_candidatas"], len(res["finalistas"]),
-                          corrida.resumo()))
+        self.area.nota(_texto_finalistas(res, corrida))
         ln, comp = [], []
         for i, e in enumerate(res["finalistas"], start=1):
             m_ = e["mc"]
-            ln.append([str(i), est.descrever(e), str(e["paradas"]),
+            ln.append([str(i), _descrever_curto(e), str(e["paradas"]),
                        _tempo_prova(m_["media_s"]),
                        "%s – %s" % (_tempo_prova(m_["p05_s"]),
                                     _tempo_prova(m_["p95_s"])),
@@ -1965,7 +1989,7 @@ class PainelEstrategia(ttk.Frame):
         self.area.tabela(("#", "Estratégia", "Paradas", "Tempo total",
                           "90% das provas", "Desvio", "Diferença",
                           "Vence a 1ª"), ln,
-                         (30, 330, 65, 90, 150, 70, 80, 80), altura=9)
+                         (30, 430, 65, 90, 150, 70, 80, 80), altura=9)
         self.area.nota(
             "\"Vence a 1ª\" é a leitura honesta: em quantas das provas "
             "sorteadas aquela estratégia terminou à frente da melhor. Perto de "
@@ -2032,14 +2056,11 @@ class PainelEstrategia(ttk.Frame):
                  wraplength=980).pack(anchor="w", padx=10, pady=(0, 8))
 
         self.area.titulo("Todas as finalistas")
-        self.area.nota("%d estratégias viáveis; as %d melhores foram para o "
-                       "Monte Carlo (3000 provas cada). Prova: %s."
-                       % (res["n_candidatas"], len(res["finalistas"]),
-                          corrida.resumo()))
+        self.area.nota(_texto_finalistas(res, corrida))
         ln, comp = [], []
         for i, e in enumerate(res["finalistas"], start=1):
             m_ = e["mc"]
-            ln.append([str(i), est.descrever(e), str(e["paradas"]),
+            ln.append([str(i), _descrever_curto(e), str(e["paradas"]),
                        self._voltas_txt(m_), _tempo_prova(m_["termino_moda_s"]),
                        ("+%s s" % tc.num(e["delta_s"], 1)) if i > 1 else "—",
                        ("%.0f%%" % e["prob_melhor"]) if i > 1 else "—"])
@@ -2049,7 +2070,7 @@ class PainelEstrategia(ttk.Frame):
                          "%+.1f s" % d["extras_s"], _tempo_prova(d["termino_s"])])
         self.area.tabela(("#", "Estratégia", "Paradas", "Voltas", "Termina em",
                           "Atrás da 1ª", "Vence a 1ª"), ln,
-                         (30, 360, 65, 120, 100, 90, 80), altura=9)
+                         (30, 450, 65, 120, 100, 90, 80), altura=9)
         self.area.nota(
             "Na prova por tempo vence quem faz mais voltas e, com as mesmas "
             "voltas, quem termina primeiro. \"Atrás da 1ª\" é a distância na "

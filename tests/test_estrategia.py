@@ -458,6 +458,134 @@ class RegressoesDoAjuste(unittest.TestCase):
                          b["melhor"]["mc"]["media_s"])
 
 
+def _forca_bruta(corrida, modelos, teto):
+    """O melhor tempo sem sorteio testando TODAS as sequências de pneus e
+    todas as divisões de voltas, até `teto` paradas — o jeito de antes."""
+    import itertools
+    compostos = list(modelos)
+    tetos = est._tetos_por_composto(corrida, modelos, compostos, corrida.voltas)
+    melhor = float("inf")
+    for p in range(corrida.paradas_min, teto + 1):
+        for combo in itertools.product(compostos, repeat=p + 1):
+            if corrida.compostos_obrigatorios and not all(
+                    c in combo for c in corrida.compostos_obrigatorios):
+                continue
+            for div in est._divisoes(corrida.voltas, p + 1, 1,
+                                     [tetos[c] for c in combo]):
+                t = est.tempo_determinista({"stints": list(zip(combo, div))},
+                                           corrida, modelos)["tempo_s"]
+                melhor = min(melhor, t)
+    return melhor
+
+
+class ParadasDecididasPelaConta(unittest.TestCase):
+    """0.12.0: o piloto só dá o mínimo de paradas e os pneus obrigatórios;
+    quantas paradas fazer sai da conta."""
+
+    @staticmethod
+    def _desgaste_forte(**kw):
+        # macio perde 0,8 s por volta desde a 1ª, médio 0,4 s, duro 0,15 s
+        base = dict(perda_pit_s=20.0,
+                    queda_pneu={MACIO: (1, 0.8), MEDIO: (1, 0.4), DURO: (1, 0.15)})
+        base.update(kw)
+        return base
+
+    def test_igual_a_forca_bruta(self):
+        # tamanhos em que a força bruta ainda é rápida (3 pneus e 13 voltas
+        # já são milhões de casos); medido fora do teste com 25 casos maiores:
+        # diferença zero em todos
+        r = random.Random(3)
+        for caso in range(12):
+            ritmos = {MACIO: 86 + r.random(), MEDIO: 87.5 + r.random()}
+            if caso % 3 == 0:
+                ritmos[DURO] = 89 + r.random()
+            m = _modelos_constantes(**ritmos)
+            voltas = r.randint(5, 7 if DURO in ritmos else 10)
+            kw = dict(perda_pit_s=r.choice([5.0, 15.0, 30.0]),
+                      queda_pneu={MACIO: (r.randint(1, 4), r.choice([0.3, 0.8, 1.5])),
+                                  MEDIO: (r.randint(2, 6), r.choice([0.2, 0.5]))},
+                      vida_pneu={MACIO: r.randint(3, 8)},
+                      paradas_min=r.choice([0, 0, 1, 2]))
+            if r.random() < 0.3:
+                kw["compostos_obrigatorios"] = [r.choice(sorted(ritmos))]
+            c = est.Corrida(voltas, **kw)
+            cands = est.enumerar(c, m)
+            if not cands:
+                continue
+            achado = min(est.tempo_determinista(e, c, m)["tempo_s"] for e in cands)
+            teto = min(max(e["paradas"] for e in cands) + 1, voltas - 1)
+            self.assertAlmostEqual(achado, _forca_bruta(c, m, teto), places=6, msg=kw)
+
+    def test_desgaste_forte_pede_mais_paradas(self):
+        m = _modelos_constantes(**{MACIO: 86.0, MEDIO: 87.5})
+        livre = est.avaliar(est.Corrida(40, **self._desgaste_forte()), m, n_mc=200)
+        self.assertGreaterEqual(livre["melhor"]["paradas"], 3)
+        p0, p1 = livre["paradas_testadas"]
+        # a busca passou da melhor e voltou a piorar antes de parar
+        self.assertGreater(p1, livre["melhor"]["paradas"])
+        com_teto = est.avaliar(est.Corrida(40, paradas_max=1, **self._desgaste_forte()),
+                               m, n_mc=200)
+        self.assertLessEqual(com_teto["melhor"]["paradas"], 1)
+        self.assertGreater(com_teto["melhor"]["mc"]["media_s"],
+                           livre["melhor"]["mc"]["media_s"])
+
+    def test_sem_desgaste_nao_inventa_paradas(self):
+        m = _modelos_constantes(**{MACIO: 86.0})
+        cands = est.enumerar(est.Corrida(30, perda_pit_s=30.0), m)
+        self.assertEqual(max(e["paradas"] for e in cands), 2)   # 0, e duas piores
+        res = est.avaliar(est.Corrida(30, perda_pit_s=30.0), m, n_mc=200)
+        self.assertEqual(res["melhor"]["paradas"], 0)
+
+    def test_minimo_do_regulamento_vale_sem_teto(self):
+        m = _modelos_constantes(**{MACIO: 86.0})
+        cands = est.enumerar(est.Corrida(30, paradas_min=2, perda_pit_s=30.0), m)
+        self.assertTrue(cands)
+        self.assertTrue(all(e["paradas"] >= 2 for e in cands))
+
+    def test_prova_longa_e_rapida(self):
+        import time
+        m = _modelos_constantes(**{MACIO: 86.0, MEDIO: 87.5, DURO: 89.0})
+        c = est.Corrida(60, mult_consumo=3.0, **self._desgaste_forte())
+        t = time.perf_counter()
+        cands = est.enumerar(c, m)
+        self.assertLess(time.perf_counter() - t, 3.0)
+        # tanque de 100 L a 6 L/volta: 16 voltas por tanque, 3 paradas no mínimo
+        self.assertEqual(min(e["paradas"] for e in cands), 3)
+        tetos = est._tetos_por_composto(c, m, list(m), 60)
+        for e in cands:
+            self.assertEqual(sum(n for _c, n in e["stints"]), 60)
+            self.assertTrue(all(n <= tetos[cp] for cp, n in e["stints"]))
+
+    def test_por_tempo_tambem_decide(self):
+        # a escolha sem teto não perde para nenhum teto fixo de paradas
+        m = _modelos_constantes(**{MACIO: 86.0, MEDIO: 87.5})
+        kw = dict(duracao_s=45 * 60.0, variacao_pit_s=0.0, **self._desgaste_forte())
+        livre = est.avaliar(est.Corrida(0, **kw), m, n_mc=200)
+        self.assertGreaterEqual(livre["melhor"]["paradas"], 2)
+        self.assertGreater(livre["paradas_testadas"][1], livre["melhor"]["paradas"])
+        pontos_livre = livre["melhor"]["determinista"]["pontos"]
+        for teto in range(0, 6):
+            com_teto = est.avaliar(est.Corrida(0, paradas_max=teto, **kw), m, n_mc=50)
+            if "erro" in com_teto:
+                continue
+            self.assertLessEqual(pontos_livre,
+                                 com_teto["melhor"]["determinista"]["pontos"] + 1e-6,
+                                 teto)
+        for e in livre["finalistas"]:
+            self.assertEqual(e["determinista"]["voltas"],
+                             sum(n for _c, n in e["stints"]))
+
+    def test_finalistas_variadas(self):
+        m = _modelos_constantes(**{MACIO: 86.0, MEDIO: 87.5})
+        res = est.avaliar(est.Corrida(40, **self._desgaste_forte()), m, n_mc=100)
+        contagem = {}
+        for e in res["finalistas"]:
+            chave = (tuple(sorted(c for c, _n in e["stints"])), e["paradas"])
+            contagem[chave] = contagem.get(chave, 0) + 1
+        self.assertLessEqual(max(contagem.values()), 2)
+        self.assertGreater(len(contagem), 2)        # mais de uma alternativa
+
+
 class ProvaPorTempo(unittest.TestCase):
     """Prova por tempo (0.11.0): acaba na primeira passagem pela linha depois
     que o relógio zera; vence quem estiver mais adiante quando o tempo acaba."""
@@ -488,21 +616,20 @@ class ProvaPorTempo(unittest.TestCase):
         self.assertAlmostEqual(res["melhor"]["determinista"]["distancia"],
                                60 / est.prever(m[MACIO], 0.0), places=6)
 
-    def test_tabelas_batem_com_volta_a_volta(self):
+    def test_candidatas_terminam_nas_voltas_planejadas(self):
         m = _modelos_das_fotos()
         for minutos in (40, 60):
-            c = _corrida_das_fotos(duracao_s=minutos * 60.0)
+            c = _corrida_das_fotos(duracao_s=minutos * 60.0, paradas_max=None)
             candidatas = est.enumerar_por_tempo(c, m)
             self.assertTrue(candidatas)
             for e in candidatas:
                 det = {}
                 est._simular_tempo(e, c, m, detalhe=det)
-                self.assertAlmostEqual(det["distancia"], e["distancia_tabela"],
-                                       places=9, msg=est.descrever(e))
                 # toda parada planejada acontece antes do fim do tempo, e o
                 # último stint é o que levou a prova até o fim
                 self.assertTrue(det["acabou"])
                 self.assertEqual(det["stints_feitos"], e["stints"])
+                self.assertEqual(det["voltas"], sum(n for _c, n in e["stints"]))
                 self.assertTrue(all(n >= 1 for _c, n in e["stints"]))
 
     def test_mesmas_voltas_vence_quem_termina_antes(self):

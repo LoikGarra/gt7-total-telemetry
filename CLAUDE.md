@@ -103,8 +103,11 @@ Para investigar: `GT7_LOG=DEBUG`; o log fica em `logs/`.
   pneu, tempos extras) e o treino entra de várias sessões. Ele raciocina com
   um stint por pneu, pneu e combustível juntos — separar os dois é sugestão,
   não requisito. Prova por voltas ou por tempo (`Corrida(duracao_s=...)`): a
-  por tempo tem caminho próprio (`_avaliar_por_tempo`), compara pelo tempo
-  equivalente (`_pontos`), e o caminho por voltas não pode mudar.
+  por tempo tem caminho próprio (`_avaliar_por_tempo`) e compara pelo tempo
+  equivalente (`_pontos`). Quantas paradas a CONTA decide (`enumerar`, busca
+  por conjunto de pneus + programação dinâmica, sobe paradas até piorar duas
+  vezes); o piloto só dá o mínimo e os pneus obrigatórios — não voltar a pedir
+  máximo de paradas.
 - Mapa da pista (`gt7/mapa.py`): acumula todas as sessões de cada pista em
   `dados/mapas/` (fora do git). O resumo de cada sessão não depende das
   outras; mudou o que entra nele, suba `mapa.VERSAO` (refaz ao abrir a

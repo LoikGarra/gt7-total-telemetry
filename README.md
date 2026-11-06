@@ -671,7 +671,7 @@ desvio padrão das suas voltas, e indica a melhor.
 | Prova por | **Voltas** (número fixo de voltas) ou **Tempo** (uma duração) |
 | Voltas | número de voltas da prova (na prova por voltas) |
 | Duração (min) | a duração da prova por tempo, em minutos (aceita 45,5) |
-| Paradas obrigatórias / no máximo | regulamento de paradas |
+| Paradas obrigatórias | o mínimo que o regulamento obriga (0 se não há). **Quantas paradas fazer, a conta decide** — pelo ritmo de cada pneu, o consumo e o tempo de parada |
 | Tempo de cada parada | **tudo** que a parada custa contra uma volta sem parar: entrar, trocar, abastecer, sair |
 | ± variação da parada | o quanto uma parada varia da outra |
 | Tanque, Consumo ×, Desgaste × | o carro e os multiplicadores do evento. O tanque vem preenchido com a capacidade do carro, que o pacote informa (sessões gravadas a partir de 25/10/2026) |
@@ -730,6 +730,18 @@ ainda dá mais uma volta.
 Exemplo (os mesmos pneus das fotos acima, 40 min): macio 14 → 14 faz 28
 voltas e termina em 41:08; médio sem parar faz as mesmas 28 e termina 10,8 s
 depois.
+
+### Quantas paradas
+
+Você não informa o máximo de paradas: o regulamento só dá o mínimo (e os
+pneus obrigatórios, na tabela dos pneus). O programa começa no mínimo — ou no
+que o tanque e a vida dos pneus exigem — e vai somando paradas enquanto o
+tempo total ainda pode melhorar; para quando duas contagens seguidas ficam
+piores que a melhor. A ordem dos stints não muda o tempo (cada um sai com o
+combustível dele e a parada custa o mesmo), então "9 macio → 9 macio → 9
+macio" e "13 macio → 14 macio" são comparados pelo que importa: quantas
+paradas e em que pneus. O resultado diz de quantas a quantas paradas foram
+testadas e mostra as melhores de cada uma.
 
 ### O que o resultado mostra
 

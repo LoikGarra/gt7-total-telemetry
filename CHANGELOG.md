@@ -12,6 +12,76 @@ etiqueta `vX.Y.Z` com o resumo dela (`git tag -n9` lista todas).
 
 ---
 
+## 0.12.0 — 06/11/2026 — A conta decide quantas paradas
+
+Pedido: o campo "Paradas no máximo" não faz sentido. O piloto diz só o que o
+regulamento obriga — um mínimo de paradas e/ou quais pneus usar — e quantas
+paradas fazer, pelo ritmo de cada pneu, o consumo e o tempo de parada, é a
+conta que decide.
+
+**A busca precisava mudar antes do campo sair.** Até a 0.11.0 `enumerar`
+testava todas as divisões de voltas de todas as sequências de pneus, até o
+máximo dado pelo piloto (2 por padrão). Barato com 2 paradas; com 5 paradas e
+3 pneus numa prova de 40 voltas, mais de 400 milhões de divisões — e provas do
+GT7 com consumo e desgaste multiplicados pedem 4 a 6 paradas.
+
+- **A ordem dos stints não muda o tempo**: cada um sai com o combustível dele
+  e a parada custa o mesmo antes de qualquer um. A busca passou a ser por
+  CONJUNTO de pneus (macio, macio, médio), não pelas sequências.
+- **As voltas de cada stint por programação dinâmica**
+  (`_melhores_divisoes`): as 3 melhores divisões de cada conjunto, pelos
+  tempos médios de cada (pneu, voltas) das `_Tabelas` (que vieram da prova
+  por tempo e agora servem às duas). Guardar as 3 melhores de cada estado
+  mantém o espelho (13+14 e 14+13), que diz o quanto a ordem pesa: nada.
+- **Quantas paradas**: começa no mínimo do regulamento (ou no que tanque e
+  pneu exigem) e sobe enquanto o melhor tempo ainda pode melhorar; para
+  depois de duas contagens seguidas piores que a melhor (o tempo contra as
+  paradas desce até o ponto certo e sobe: cada parada custa o mesmo e rende
+  cada vez menos). Teto de segurança de 30. `Corrida(paradas_max=...)` ficou
+  como teto opcional para quem chama o motor direto; None = sem teto.
+- **Prova por tempo** reaproveita a mesma busca: para cada número de voltas
+  plausível, as melhores estratégias daquela prova por voltas; fica a que,
+  corrida até o fim do tempo, dá exatamente aquelas voltas. Os auxiliares
+  da 0.11.0 que testavam todos os prefixos (`_plano_por_tempo`, `_prefixos`,
+  `_primeira_passagem`) saíram.
+- **Finalistas variadas**: no máximo 2 por conjunto de pneus e número de
+  paradas. Sem isso, as 8 finalistas de uma prova longa eram permutações da
+  mesma estratégia (12+12+13 e 12+13+12...) e a comparação não mostrava a
+  alternativa com uma parada a mais.
+
+Conferido: em 25 casos sorteados (até 14 voltas, 3 pneus, vida, queda,
+paradas e pneus obrigatórios) a busca nova acha exatamente o mesmo ótimo que
+a força bruta sobre todas as sequências e divisões, olhando uma parada além
+de onde ela parou. O cenário das fotos de 25/10 continua igual.
+
+| Caso | Paradas testadas | Melhor | Busca | Com Monte Carlo |
+|---|---|---|---|---|
+| 60 voltas, 3 pneus, consumo ×3, desgaste forte | 3 a 6 | 4 | 0,18 s | 4,3 s |
+| sessão de 25/10, 27 voltas, macio caindo 0,5 s/volta da 8ª, parada 25 s | 1 a 4 | 2 (9+9+9) | — | 2,0 s |
+| idem, prova de 90 min | — | 4 | — | 7,2 s |
+
+Bateria de testes de 64 para 53 s (a busca nova é mais rápida que a antiga
+também com 2 paradas).
+
+**Aba**: sem "Paradas no máximo"; a nota da prova diz que a conta decide e
+pede só o mínimo obrigatório; o resultado diz de quantas a quantas paradas
+foram testadas. Preferência gravada com o máximo é ignorada. Nas tabelas, o
+pneu escrito uma vez por sequência ("9 → 10 → 8 Racing Soft"): com 3 ou 4
+paradas o nome inteiro em cada stint não cabia.
+
+**Inventário da interface regravado** (`tests/ui_inventario.py --gravar`): a
+referência da 0.7.1 tinha o rótulo "Paradas no máximo:" e a nota antiga; antes
+de regravar, conferido que a nova só perde esses dois (nas telas com e sem
+sessão) e passa a proteger 33 itens que vieram depois (botões do mapa, barra
+de zoom, "Voltas/Tempo", cartões do Painel...).
+
+Testes: 7 novos do motor (igual à força bruta, desgaste forte pede mais
+paradas e o teto ainda funciona, sem desgaste não inventa paradas, mínimo
+do regulamento, prova longa rápida, por tempo também decide e não perde
+para nenhum teto fixo, finalistas variadas) e 4 da aba. 238 em 3.14 e 3.13.
+
+---
+
 ## 0.11.0 — 06/11/2026 — Estratégia para prova por tempo
 
 Pedido: na estratégia, poder escolher prova por voltas ou por tempo — certas
