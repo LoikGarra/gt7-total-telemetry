@@ -5,6 +5,9 @@ analisa: monitor ao vivo em tkinter, relatório dentro do programa e em HTML,
 stints/pneus e estratégia de corrida. Python puro + tkinter; única dependência
 real é o `pycryptodome` (opcional, acelera o Salsa20).
 
+- **`ESTADO_DO_PROJETO.md` — ler primeiro numa sessão nova**: o que o
+  programa faz e como, histórico versão a versão, todos os testes, defeitos
+  conhecidos e pendências. Atualizar a cada versão.
 - `README.md` — como usar, protocolo, estrutura de arquivos
 - `CHANGELOG.md` — por que o código é assim: decisões, bugs, números medidos.
   **Ler a seção do módulo antes de mexer nele** — muita coisa estranha ali é
