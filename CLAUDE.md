@@ -102,7 +102,9 @@ Para investigar: `GT7_LOG=DEBUG`; o log fica em `logs/`.
 - Estratégia: o piloto informa a prova (parada, regras, vida/queda/curva por
   pneu, tempos extras) e o treino entra de várias sessões. Ele raciocina com
   um stint por pneu, pneu e combustível juntos — separar os dois é sugestão,
-  não requisito.
+  não requisito. Prova por voltas ou por tempo (`Corrida(duracao_s=...)`): a
+  por tempo tem caminho próprio (`_avaliar_por_tempo`), compara pelo tempo
+  equivalente (`_pontos`), e o caminho por voltas não pode mudar.
 - Mapa da pista (`gt7/mapa.py`): acumula todas as sessões de cada pista em
   `dados/mapas/` (fora do git). O resumo de cada sessão não depende das
   outras; mudou o que entra nele, suba `mapa.VERSAO` (refaz ao abrir a

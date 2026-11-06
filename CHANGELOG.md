@@ -12,6 +12,81 @@ etiqueta `vX.Y.Z` com o resumo dela (`git tag -n9` lista todas).
 
 ---
 
+## 0.11.0 — 06/11/2026 — Estratégia para prova por tempo
+
+Pedido: na estratégia, poder escolher prova por voltas ou por tempo — certas
+corridas não têm número de voltas, têm duração.
+
+**Como o GT7 termina uma prova por tempo**: na primeira passagem pela linha
+depois que o relógio zera (a volta em andamento é completada). Por isso o
+número de voltas depende da estratégia, e o motor da prova por voltas — que
+reparte N voltas fixas entre os stints — não serve. Caminho novo e separado
+em `estrategia.py` (seção 5); o da prova por voltas não mudou uma linha de
+conta (o cenário das fotos, 39:39.9 contra 39:50.3, continua passando).
+
+- **`Corrida(duracao_s=...)`** / `por_tempo`; `resumo()` diz "40 min de prova".
+- **Estratégia = stints em que o último vai até o fim.** `enumerar_por_tempo`
+  varia as voltas dos stints anteriores; as do último saem da conta. O
+  combustível dele depende de quantas voltas terá e as voltas dependem do
+  peso: duas ou três passadas convergem (oscilando entre duas contagens,
+  leva para a maior).
+- **Plano que o tempo não deixa cumprir fica de fora**: se o relógio zera
+  antes de uma parada planejada, aquele plano é o mesmo que um com menos
+  paradas, que já está na lista; e paradas obrigatórias têm de acontecer.
+- **Rápido**: `_Tabelas` guarda os tempos médios de volta de cada (pneu,
+  combustível para N voltas) uma vez; cada divisão vira uma soma e o último
+  stint uma busca binária. 35 candidatas em 0,02 s numa prova de 40 min
+  (volta a volta seriam segundos); bate com a simulação volta a volta em
+  1e-14 (teste).
+- **Monte Carlo por tempo** (`monte_carlo_tempo`): as mesmas três fontes de
+  incerteza; em cada sorteio a prova tem as voltas que tiver — uma parada que
+  não acontece num sorteio rápido não acontece. Sai quantas voltas em quantos
+  % das provas, e o término.
+
+**O critério de comparação, e o primeiro que estava errado.** Comecei
+ordenando pela distância percorrida no instante em que o tempo zera (27,6 =
+60% da 28ª). Na captura da aba com as fotos de 25/10, "13 → 14 → 1" (2
+paradas, a segunda na última volta) aparecia 2 s atrás de "14 → 14" —
+terminando 26 s depois, com as mesmas 28 voltas: a parada acontecia quase
+toda depois do zero e quase não contava. A classificação do GT7 é por voltas
+e, com as mesmas voltas, por quem termina primeiro. Agora cada sorteio vira
+um **tempo equivalente**: término menos uma volta de referência (a média de
+treino do pneu mais rápido) por volta feita. Com as mesmas voltas a
+diferença é quanto uma termina depois; com uma volta a mais, ela ganha uma
+volta — é a distância na linha. Menor é melhor, como o tempo total. A
+distância no fim do tempo ficou só como informação.
+
+E **o término mostrado é o das provas com o número de voltas mais provável**:
+a média de provas de 27 e de 28 voltas (41:04 na sessão de 25/10) era uma hora
+em que nenhuma terminou; com 28, 41:18.
+
+Números (modelos das fotos de 25/10, parada 33,4 s):
+
+| Prova | Melhor | Voltas | Termina | 2ª |
+|---|---|---|---|---|
+| 40 min | macio 14 → 14 | 28 | 41:08.0 | médio sem parar, mesmas 28, +10,8 s |
+| 60 min | médio sem parar | 41 | 1:00:29.7 | macio ×3 (2 paradas), +0,8 s — empate (45%) |
+
+Cálculo completo (3000 sorteios por finalista): 1,5 s com um pneu, 2,3–3,6 s
+com dois.
+
+**Aba Estratégia**: "Prova por: Voltas / Tempo" e "Duração (min)" (vírgula
+decimal); só o campo que vale fica editável; a escolha fica guardada por
+pista com o resto (preferência antiga, sem a chave, é por voltas). Resultado
+próprio: voltas estimadas e término, "28 (81%) / 27" quando a última volta
+está no fio, "Atrás da 1ª" na linha de chegada, aviso quando a melhor faz o
+número de voltas mais provável em menos de 80% dos sorteios, e a nota de que
+a conta supõe você na liderança (atrás do líder, cruzar a linha logo depois
+do zero ainda dá mais uma volta).
+
+Testes: 13 novos do motor (voltas sem parada, prova mais curta que uma
+volta, tabelas = volta a volta, mesmas voltas vence quem termina antes, uma
+volta a mais vence, parada no fim custa a parada, vida do pneu obriga
+paradas, extras em cada modo, paradas e pneus obrigatórios, nada cabe,
+Monte Carlo, resumo) e 5 da aba. 227 testes em 3.14 e 3.13.
+
+---
+
 ## 0.10.0 — 05/11/2026 — Arrastar o mapa e zoom no ponto do mouse
 
 Pedidos depois de testar a 0.9.0: o que são as bolinhas vermelhas no mapa;

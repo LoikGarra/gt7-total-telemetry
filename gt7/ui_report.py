@@ -1289,6 +1289,7 @@ def _tempo_prova(s: float) -> str:
     return "%d:%04.1f" % (m, seg)
 
 
+_TIPOS_PROVA = ["Voltas", "Tempo"]
 _ROTULO_MODO = dict(est.MODOS_EXTRA)
 _MODO_DO_ROTULO = {v: k for k, v in _ROTULO_MODO.items()}
 _ROTULO_FORMA = {"auto": "pelos dados", "constante": "constante",
@@ -1336,7 +1337,11 @@ class PainelEstrategia(ttk.Frame):
         # ---- a prova -------------------------------------------------
         prova = ttk.LabelFrame(self, text="A prova")
         prova.pack(fill="x", pady=(0, 4))
+        # por voltas ou por tempo (no GT7, a por tempo acaba na primeira
+        # passagem pela linha depois que o relógio zera)
+        self.var_tipo = tk.StringVar(value=_TIPOS_PROVA[0])
         self.var_voltas = tk.StringVar(value="27")
+        self.var_duracao = tk.StringVar(value="60")
         self.var_pmin = tk.StringVar(value="0")
         self.var_pmax = tk.StringVar(value="2")
         self.var_parada = tk.StringVar(value="30")
@@ -1345,7 +1350,9 @@ class PainelEstrategia(ttk.Frame):
         self.var_mcons = tk.StringVar(value="1")
         self.var_mdesg = tk.StringVar(value="1")
         campos = [
+            ("Prova por", self.var_tipo, 0),
             ("Voltas", self.var_voltas, 5),
+            ("Duração (min)", self.var_duracao, 6),
             ("Paradas obrigatórias", self.var_pmin, 4),
             ("Paradas no máximo", self.var_pmax, 4),
             ("Tempo de cada parada (s)", self.var_parada, 7),
@@ -1354,17 +1361,25 @@ class PainelEstrategia(ttk.Frame):
             ("Consumo ×", self.var_mcons, 5),
             ("Desgaste ×", self.var_mdesg, 5),
         ]
+        entradas = {}
         for i, (rot, var, larg) in enumerate(campos):
             lin, col = divmod(i, 5)
             ttk.Label(prova, text=rot + ":").grid(row=lin, column=col * 2,
                                                   sticky="e", padx=(8, 2), pady=2)
-            ttk.Entry(prova, textvariable=var, width=larg).grid(
-                row=lin, column=col * 2 + 1, sticky="w", pady=2)
-        ttk.Label(prova, foreground=MUTED,
-                  text="Tempo de cada parada = tudo que ela custa contra uma "
-                       "volta sem parar (entrar, trocar, abastecer, sair)."
-                  ).grid(row=2, column=0, columnspan=10, sticky="w", padx=8,
-                         pady=(0, 2))
+            if var is self.var_tipo:
+                w = ttk.Combobox(prova, textvariable=var, values=_TIPOS_PROVA,
+                                 width=8, state="readonly")
+                w.bind("<<ComboboxSelected>>", lambda _e: self._tipo_mudou())
+            else:
+                w = ttk.Entry(prova, textvariable=var, width=larg)
+            w.grid(row=lin, column=col * 2 + 1, sticky="w", pady=2)
+            entradas[rot] = w
+        self.ent_voltas = entradas["Voltas"]
+        self.ent_duracao = entradas["Duração (min)"]
+        self.lbl_prova = ttk.Label(prova, foreground=MUTED, text="")
+        self.lbl_prova.grid(row=2, column=0, columnspan=10, sticky="w", padx=8,
+                            pady=(0, 2))
+        self._tipo_mudou()
 
         meio = ttk.Frame(self)
         meio.pack(fill="x", pady=(0, 4))
@@ -1426,6 +1441,22 @@ class PainelEstrategia(ttk.Frame):
             self.var_tanque.set("%g" % round(tanque, 1))
         self._recalcular_modelos()
 
+    def _por_tempo(self) -> bool:
+        return self.var_tipo.get() == _TIPOS_PROVA[1]
+
+    def _tipo_mudou(self) -> None:
+        """Só o campo que vale fica editável, e a nota diz como a prova
+        termina."""
+        tempo = self._por_tempo()
+        self.ent_voltas.state(["disabled"] if tempo else ["!disabled"])
+        self.ent_duracao.state(["!disabled"] if tempo else ["disabled"])
+        nota = ("Tempo de cada parada = tudo que ela custa contra uma volta sem "
+                "parar (entrar, trocar, abastecer, sair).")
+        if tempo:
+            nota += ("  Por tempo: a prova acaba na primeira passagem pela linha "
+                     "depois que o tempo zera; quantas voltas cabem sai da conta.")
+        self.lbl_prova.configure(text=nota)
+
     # ------------------------------------------------------------------
     # o que o piloto digitou, por pista
     # ------------------------------------------------------------------
@@ -1437,6 +1468,8 @@ class PainelEstrategia(ttk.Frame):
     def estado(self) -> Dict[str, Any]:
         """Tudo que está digitado na aba, como dicionário simples (JSON)."""
         return {
+            "tipo": "tempo" if self._por_tempo() else "voltas",
+            "duracao_min": self.var_duracao.get(),
             "voltas": self.var_voltas.get(), "paradas_min": self.var_pmin.get(),
             "paradas_max": self.var_pmax.get(), "parada": self.var_parada.get(),
             "variacao_parada": self.var_var_parada.get(),
@@ -1454,7 +1487,12 @@ class PainelEstrategia(ttk.Frame):
         }
 
     def _aplicar_estado(self, d: Dict[str, Any]) -> None:
+        if "tipo" in d:            # preferência de antes da 0.11.0: por voltas
+            self.var_tipo.set(_TIPOS_PROVA[1] if d["tipo"] == "tempo"
+                              else _TIPOS_PROVA[0])
+            self._tipo_mudou()
         for chave, var in (("voltas", self.var_voltas),
+                           ("duracao_min", self.var_duracao),
                            ("paradas_min", self.var_pmin),
                            ("paradas_max", self.var_pmax),
                            ("parada", self.var_parada),
@@ -1691,9 +1729,16 @@ class PainelEstrategia(ttk.Frame):
     # ------------------------------------------------------------------
     def montar_corrida(self) -> est.Corrida:
         """Os campos da tela viram a `Corrida`. ValueError diz qual campo."""
-        voltas = _numero(self.var_voltas.get(), "Voltas", inteiro=True)
-        if voltas < 1:
-            raise ValueError("Voltas: precisa ser pelo menos 1")
+        duracao_s = 0.0
+        if self._por_tempo():
+            minutos = _numero(self.var_duracao.get(), "Duração (min)")
+            if minutos <= 0:
+                raise ValueError("Duração (min): precisa ser maior que zero")
+            duracao_s, voltas = minutos * 60.0, 0
+        else:
+            voltas = _numero(self.var_voltas.get(), "Voltas", inteiro=True)
+            if voltas < 1:
+                raise ValueError("Voltas: precisa ser pelo menos 1")
         obrig, vida, queda = [], {}, {}
         for nome, v in self._pneus.items():
             if nome not in self._modelos:
@@ -1718,7 +1763,7 @@ class PainelEstrategia(ttk.Frame):
                 nome, valor, _MODO_DO_ROTULO.get(e["modo"].get(), "prova"),
                 abs(_numero(e["desvio"].get(), nome + " (±)"))))
         return est.Corrida(
-            voltas,
+            voltas, duracao_s=duracao_s,
             paradas_min=_numero(self.var_pmin.get(), "Paradas obrigatórias",
                                 inteiro=True),
             paradas_max=_numero(self.var_pmax.get(), "Paradas no máximo",
@@ -1871,6 +1916,9 @@ class PainelEstrategia(ttk.Frame):
             self.area.nota(res["erro"])
             self._desenhar_modelos()
             return
+        if res.get("por_tempo"):
+            self._mostrar_resultado_tempo(res, corrida)
+            return
 
         melhor = res["melhor"]
         mc = melhor["mc"]
@@ -1934,6 +1982,97 @@ class PainelEstrategia(ttk.Frame):
 
         g = tc.GraficoBarras(self.area.corpo,
                              titulo="Diferença para a melhor (s)",
+                             rot_y="s", casas=1, altura=200)
+        self.area.grafico(g)
+        g.plotar([str(i + 1) for i in range(len(res["finalistas"]))],
+                 [e["delta_s"] for e in res["finalistas"]],
+                 [tc.SERIE[2] if e["delta_s"] <= 0 else tc.SERIE[1]
+                  for e in res["finalistas"]])
+        self._desenhar_modelos()
+
+    @staticmethod
+    def _voltas_txt(mc: Dict[str, Any]) -> str:
+        """'28' ou '28 (72%) / 29' — as voltas da prova nos sorteios."""
+        freq = mc["voltas_freq"]
+        moda = mc["voltas_moda"]
+        if len(freq) == 1:
+            return str(moda)
+        outras = " / ".join(str(k) for k in freq if k != moda)
+        return "%d (%.0f%%) / %s" % (moda, freq[moda], outras)
+
+    def _mostrar_resultado_tempo(self, res: Dict[str, Any], corrida: est.Corrida):
+        """O resultado de uma prova por tempo: quantas voltas, quando termina
+        e quão adiante cada estratégia está quando o tempo acaba."""
+        melhor = res["melhor"]
+        mc = melhor["mc"]
+        self.area.titulo("Melhor estratégia")
+        quadro = tk.Frame(self.area.corpo, bg=PANEL, highlightbackground=GRADE,
+                          highlightthickness=1)
+        quadro.pack(fill="x", pady=(2, 6))
+        tk.Label(quadro, bg=PANEL, fg=FG, font=tema.ft(14),
+                 text="%s (o último até o fim)  ·  %d parada(s)"
+                      % (est.descrever(melhor), melhor["paradas"])
+                 ).pack(anchor="w", padx=10, pady=(8, 0))
+        tk.Label(quadro, bg=PANEL, fg=tc.SERIE[2], font=tema.ft(13),
+                 text="Voltas estimadas: %d  ·  termina em %s"
+                      % (mc["voltas_moda"], _tempo_prova(mc["termino_moda_s"]))
+                 ).pack(anchor="w", padx=10)
+        freq = mc["voltas_freq"]
+        detalhe = ("%d voltas em %.0f%% das provas simuladas, e 90%% dessas "
+                   "terminam entre %s e %s"
+                   % (mc["voltas_moda"], freq[mc["voltas_moda"]],
+                      _tempo_prova(mc["termino_moda_p05_s"]),
+                      _tempo_prova(mc["termino_moda_p95_s"])))
+        segunda = res["finalistas"][1] if len(res["finalistas"]) > 1 else None
+        if segunda:
+            detalhe += ("  ·  %s s à frente da 2ª, que termina à frente em "
+                        "%.0f%% dos sorteios"
+                        % (tc.num(segunda["delta_s"], 1), segunda["prob_melhor"]))
+        tk.Label(quadro, bg=PANEL, fg=MUTED, text=detalhe, justify="left",
+                 wraplength=980).pack(anchor="w", padx=10, pady=(0, 8))
+
+        self.area.titulo("Todas as finalistas")
+        self.area.nota("%d estratégias viáveis; as %d melhores foram para o "
+                       "Monte Carlo (3000 provas cada). Prova: %s."
+                       % (res["n_candidatas"], len(res["finalistas"]),
+                          corrida.resumo()))
+        ln, comp = [], []
+        for i, e in enumerate(res["finalistas"], start=1):
+            m_ = e["mc"]
+            ln.append([str(i), est.descrever(e), str(e["paradas"]),
+                       self._voltas_txt(m_), _tempo_prova(m_["termino_moda_s"]),
+                       ("+%s s" % tc.num(e["delta_s"], 1)) if i > 1 else "—",
+                       ("%.0f%%" % e["prob_melhor"]) if i > 1 else "—"])
+            d = e["determinista"]
+            comp.append([str(i), str(d["voltas"]), _tempo_prova(d["voltas_s"]),
+                         "%.1f s" % d["tempo_pit_total_s"],
+                         "%+.1f s" % d["extras_s"], _tempo_prova(d["termino_s"])])
+        self.area.tabela(("#", "Estratégia", "Paradas", "Voltas", "Termina em",
+                          "Atrás da 1ª", "Vence a 1ª"), ln,
+                         (30, 360, 65, 120, 100, 90, 80), altura=9)
+        self.area.nota(
+            "Na prova por tempo vence quem faz mais voltas e, com as mesmas "
+            "voltas, quem termina primeiro. \"Atrás da 1ª\" é a distância na "
+            "linha de chegada: com as mesmas voltas, quanto depois ela "
+            "termina; com uma volta a menos, conta uma volta (%s) a mais. "
+            "\"Vence a 1ª\": em quantas provas sorteadas aquela estratégia "
+            "terminou à frente da melhor (perto de 50%% é empate). \"Termina "
+            "em\" é a média das provas com o número de voltas mais provável. "
+            "O último stint vai até o fim: as voltas dele saem da conta."
+            % _tempo_prova(res.get("volta_ref_s", 0.0)))
+
+        self.area.titulo("De onde vem o tempo (valores médios)")
+        self.area.tabela(("#", "Voltas", "Tempo das voltas", "Paradas",
+                          "Tempos extras", "Termina em"),
+                         comp, (30, 70, 120, 90, 110, 110), altura=9)
+
+        for a in res.get("avisos", []):
+            self.area.nota("⚠ " + a)
+        for n_ in res.get("notas", []):
+            self.area.nota(n_)
+
+        g = tc.GraficoBarras(self.area.corpo,
+                             titulo="Atrás da melhor na linha de chegada (s)",
                              rot_y="s", casas=1, altura=200)
         self.area.grafico(g)
         g.plotar([str(i + 1) for i in range(len(res["finalistas"]))],

@@ -651,9 +651,10 @@ separar Racing Hard de Racing Soft num carro de corrida.
 ## Estratégia de corrida
 
 Aba **Estratégia**. Você grava voltas de treino com cada pneu, informa como é
-a prova, e ela estima o **tempo total de prova** de cada estratégia possível
-pelo método de Monte Carlo, com o desvio padrão das suas voltas, e indica a
-melhor.
+a prova — **por voltas ou por tempo** —, e ela estima o **tempo total de
+prova** (ou, na prova por tempo, **quantas voltas cabem e quando você
+termina**) de cada estratégia possível pelo método de Monte Carlo, com o
+desvio padrão das suas voltas, e indica a melhor.
 
 ### Passo a passo
 
@@ -667,7 +668,9 @@ melhor.
 
 | Campo | O que é |
 |---|---|
-| Voltas | número de voltas da prova |
+| Prova por | **Voltas** (número fixo de voltas) ou **Tempo** (uma duração) |
+| Voltas | número de voltas da prova (na prova por voltas) |
+| Duração (min) | a duração da prova por tempo, em minutos (aceita 45,5) |
 | Paradas obrigatórias / no máximo | regulamento de paradas |
 | Tempo de cada parada | **tudo** que a parada custa contra uma volta sem parar: entrar, trocar, abastecer, sair |
 | ± variação da parada | o quanto uma parada varia da outra |
@@ -698,6 +701,35 @@ parada de 33,4 s, médio com ritmo constante e sem parar:
 | 27 médio | 39:50.3 | 39:47.9 – 39:52.7 |
 
 (Esse caso é um teste automático: `tests/test_estrategia.py`.)
+
+### Prova por tempo
+
+Escolha **Prova por: Tempo** e informe a duração. Como no GT7, a prova acaba
+na **primeira passagem pela linha depois que o tempo zera** — quem está no
+meio de uma volta quando o relógio chega a zero completa essa volta. Então o
+número de voltas depende da estratégia: uma parada a menos pode valer uma
+volta a mais. A conta leva isso em conta:
+
+- o **último stint vai até o fim**: quantas voltas ele terá sai da conta (o
+  combustível dele vai com uma volta de sobra, como nos outros);
+- vence quem faz **mais voltas** e, com as mesmas voltas, quem **termina
+  primeiro**. "Atrás da 1ª" é a distância na linha de chegada: com as mesmas
+  voltas, quanto depois termina; com uma volta a menos, uma volta a mais;
+- uma parada que o tempo não deixaria acontecer (o relógio zera antes dela)
+  não entra: aquela estratégia é a mesma que uma com menos paradas;
+- tempo extra **por volta** conta as voltas que a prova tiver; **uma vez**
+  entra na primeira volta; **por parada**, junto com a parada.
+
+O resultado mostra as **voltas estimadas** (e em quantos % das provas
+sorteadas cada número de voltas aconteceu — perto do fio, uma prova mais
+lenta faz uma volta a menos) e **quando termina**. Supõe que a prova acaba na
+sua primeira passagem depois do zero: exato se você estiver na liderança;
+atrás do líder, cruzar a linha logo depois do zero, antes de ele terminar,
+ainda dá mais uma volta.
+
+Exemplo (os mesmos pneus das fotos acima, 40 min): macio 14 → 14 faz 28
+voltas e termina em 41:08; médio sem parar faz as mesmas 28 e termina 10,8 s
+depois.
 
 ### O que o resultado mostra
 

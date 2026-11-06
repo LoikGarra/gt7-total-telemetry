@@ -202,6 +202,83 @@ class PainelDaEstrategia(unittest.TestCase):
         finally:
             p.destroy()
 
+    # ---- prova por tempo (0.11.0) ----------------------------------------
+    def _por_tempo(self, p, minutos):
+        p.var_tipo.set("Tempo")
+        p._tipo_mudou()
+        p.var_duracao.set(minutos)
+
+    def test_prova_por_tempo_vira_a_corrida(self):
+        self._preencher_como_nas_fotos()
+        self.assertFalse(self.p.montar_corrida().por_tempo)
+        self.assertTrue(self.p.ent_duracao.instate(["disabled"]))
+        self._por_tempo(self.p, "40")
+        c = self.p.montar_corrida()
+        self.assertTrue(c.por_tempo)
+        self.assertAlmostEqual(c.duracao_s, 2400.0)
+        self.assertAlmostEqual(c.perda_pit_s, 33.4)       # o resto continua
+        self.assertTrue(self.p.ent_voltas.instate(["disabled"]))
+        self.assertFalse(self.p.ent_duracao.instate(["disabled"]))
+        self.assertIn("Por tempo", self.p.lbl_prova.cget("text"))
+        self.p.var_voltas.set("isto nem é número")       # não vale: é por tempo
+        self.assertTrue(self.p.montar_corrida().por_tempo)
+
+    def test_duracao_invalida_diz_qual(self):
+        self._por_tempo(self.p, "quarenta")
+        with self.assertRaises(ValueError) as ctx:
+            self.p.montar_corrida()
+        self.assertIn("Duração", str(ctx.exception))
+        self.p.var_duracao.set("0")
+        with self.assertRaises(ValueError) as ctx:
+            self.p.montar_corrida()
+        self.assertIn("maior que zero", str(ctx.exception))
+        self.p.var_duracao.set("45,5")                   # vírgula decimal
+        self.assertAlmostEqual(self.p.montar_corrida().duracao_s, 2730.0)
+
+    def test_calculo_por_tempo_na_tela(self):
+        self._preencher_como_nas_fotos()
+        self._por_tempo(self.p, "40")
+        res = self.p.calcular_agora()
+        self.assertTrue(res["por_tempo"])
+        self.assertEqual(res["melhor"]["mc"]["voltas_moda"], 28)
+        self.raiz.update()
+        textos = [w.cget("text") for w in _widgets(self.p.area.corpo)
+                  if isinstance(w, (tk.Label,))]
+        self.assertTrue(any(t.startswith("Voltas estimadas: 28") for t in textos),
+                        textos)
+        self.assertTrue(any("(o último até o fim)" in t for t in textos), textos)
+
+    def test_tipo_e_duracao_ficam_guardados(self):
+        memoria = {}
+        a = self._painel_com_memoria(memoria)
+        try:
+            a.mostrar(self.macio)
+            self._por_tempo(a, "45,5")
+            a.calcular_agora()
+        finally:
+            a.destroy()
+        self.assertEqual(memoria["Road Atlanta"]["tipo"], "tempo")
+        b = self._painel_com_memoria(memoria)
+        try:
+            b.mostrar(_sessao(MACIO, FOTO_MACIO, pista="Road Atlanta"))
+            self.assertEqual(b.var_tipo.get(), "Tempo")
+            self.assertEqual(b.var_duracao.get(), "45,5")
+            self.assertTrue(b.ent_voltas.instate(["disabled"]))
+            self.assertAlmostEqual(b.montar_corrida().duracao_s, 2730.0)
+        finally:
+            b.destroy()
+
+    def test_preferencia_antiga_e_por_voltas(self):
+        # gravada antes da 0.11.0: sem "tipo"
+        p = self._painel_com_memoria({"Road Atlanta": {"voltas": "15"}})
+        try:
+            p.mostrar(self.macio)
+            self.assertEqual(p.var_tipo.get(), "Voltas")
+            self.assertEqual(p.montar_corrida().voltas, 15)
+            self.assertTrue(p.ent_duracao.instate(["disabled"]))
+        finally:
+            p.destroy()
+
     def test_erro_de_regulamento_aparece(self):
         self._preencher_como_nas_fotos()
         self.p.var_pmin.set("40")

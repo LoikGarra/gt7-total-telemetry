@@ -458,5 +458,208 @@ class RegressoesDoAjuste(unittest.TestCase):
                          b["melhor"]["mc"]["media_s"])
 
 
+class ProvaPorTempo(unittest.TestCase):
+    """Prova por tempo (0.11.0): acaba na primeira passagem pela linha depois
+    que o relógio zera; vence quem estiver mais adiante quando o tempo acaba."""
+
+    @staticmethod
+    def _tempo(**kw):
+        return est.Corrida(0, **kw)
+
+    def test_sem_parada_conta_as_voltas(self):
+        m = _modelos_constantes(**{MACIO: 90.0})
+        volta = est.prever(m[MACIO], 0.0)
+        res = est.avaliar(self._tempo(duracao_s=1845, paradas_max=0), m, n_mc=300)
+        self.assertTrue(res["por_tempo"])
+        melhor = res["melhor"]
+        # 20 voltas (~1800 s) não chegam ao fim do tempo; a 21ª termina a prova
+        self.assertEqual(melhor["stints"], [(MACIO, 21)])
+        d = melhor["determinista"]
+        self.assertEqual(d["voltas"], 21)
+        self.assertAlmostEqual(d["distancia"], 20 + (1845 - 20 * volta) / volta,
+                               places=9)
+        self.assertAlmostEqual(d["termino_s"], 21 * volta, places=6)
+        self.assertEqual(melhor["mc"]["voltas_freq"], {21: 100.0})
+
+    def test_prova_mais_curta_que_uma_volta(self):
+        m = _modelos_constantes(**{MACIO: 90.0})
+        res = est.avaliar(self._tempo(duracao_s=60), m, n_mc=100)
+        self.assertEqual(res["melhor"]["stints"], [(MACIO, 1)])
+        self.assertAlmostEqual(res["melhor"]["determinista"]["distancia"],
+                               60 / est.prever(m[MACIO], 0.0), places=6)
+
+    def test_tabelas_batem_com_volta_a_volta(self):
+        m = _modelos_das_fotos()
+        for minutos in (40, 60):
+            c = _corrida_das_fotos(duracao_s=minutos * 60.0)
+            candidatas = est.enumerar_por_tempo(c, m)
+            self.assertTrue(candidatas)
+            for e in candidatas:
+                det = {}
+                est._simular_tempo(e, c, m, detalhe=det)
+                self.assertAlmostEqual(det["distancia"], e["distancia_tabela"],
+                                       places=9, msg=est.descrever(e))
+                # toda parada planejada acontece antes do fim do tempo, e o
+                # último stint é o que levou a prova até o fim
+                self.assertTrue(det["acabou"])
+                self.assertEqual(det["stints_feitos"], e["stints"])
+                self.assertTrue(all(n >= 1 for _c, n in e["stints"]))
+
+    def test_mesmas_voltas_vence_quem_termina_antes(self):
+        # macio 86 s (até 14 voltas) com uma parada de 30 s contra médio 88 s
+        # sem parar, em 40 min: os dois fazem 28 voltas; o macio termina em
+        # 28 x 86 + 30 = 2438 s, o médio em 28 x 88 = 2464 s
+        m = _modelos_constantes(**{MACIO: 86.0, MEDIO: 88.0})
+        res = est.avaliar(self._tempo(duracao_s=2400, paradas_max=1,
+                                      perda_pit_s=30.0, variacao_pit_s=0.0,
+                                      vida_pneu={MACIO: 14}), m, n_mc=500)
+        melhor = res["melhor"]
+        self.assertEqual(melhor["stints"], [(MACIO, 14), (MACIO, 14)])
+        self.assertEqual(melhor["mc"]["voltas_moda"], 28)
+        self.assertAlmostEqual(melhor["mc"]["termino_media_s"], 2438.0, delta=1.5)
+        medio = _achar(res, [(MEDIO, 28)])
+        self.assertIsNotNone(medio)
+        self.assertEqual(medio["mc"]["voltas_moda"], 28)
+        self.assertAlmostEqual(medio["delta_s"], 26.0, delta=1.5)
+        self.assertLess(medio["prob_melhor"], 1.0)
+
+    def test_uma_volta_a_mais_vence(self):
+        # 40 min e 40 s: o macio cruza a 28ª em 2438 s, antes do fim do tempo,
+        # e faz a 29ª; o médio cruza a 28ª em 2464 s, depois, e para ali. A
+        # volta a mais vale a distância entre os dois na linha da 28ª: 26 s.
+        m = _modelos_constantes(**{MACIO: 86.0, MEDIO: 88.0})
+        c = self._tempo(duracao_s=2440, paradas_max=1, perda_pit_s=30.0,
+                        variacao_pit_s=0.0, vida_pneu={MACIO: 20})
+        res = est.avaliar(c, m, n_mc=500)
+        self.assertTrue(all(cp == MACIO for cp, _n in res["melhor"]["stints"]))
+        self.assertEqual(res["melhor"]["mc"]["voltas_moda"], 29)
+        ref = est._volta_referencia(c, m)
+        det_macio, det_medio = {}, {}
+        est._simular_tempo({"stints": [(MACIO, 14), (MACIO, 15)]}, c, m,
+                           detalhe=det_macio)
+        est._simular_tempo({"stints": [(MEDIO, 28)]}, c, m, detalhe=det_medio)
+        self.assertEqual((det_macio["voltas"], det_medio["voltas"]), (29, 28))
+        diferenca = (est._pontos(det_medio["termino_s"], 28, ref)
+                     - est._pontos(det_macio["termino_s"], 29, ref))
+        self.assertAlmostEqual(diferenca, 26.0, delta=2.0)
+
+    def test_parada_logo_antes_do_fim_custa_a_parada(self):
+        # Regressão: com a distância no instante em que o tempo zera como
+        # critério, uma parada na última volta (que acontece quase toda depois
+        # do zero) quase não contava: "13 → 14 → 1" ficava 2 s atrás de
+        # "14 → 14" terminando 26 s depois, com as mesmas 28 voltas.
+        m = _modelos_das_fotos()
+        c = _corrida_das_fotos(duracao_s=2400.0, variacao_pit_s=0.0)
+        ref = est._volta_referencia(c, m)
+        pontos = {}
+        for nome, stints in (("uma", [(MACIO, 14), (MACIO, 14)]),
+                             ("duas", [(MACIO, 13), (MACIO, 14), (MACIO, 1)])):
+            det = {}
+            est._simular_tempo({"stints": stints}, c, m, detalhe=det)
+            self.assertEqual(det["voltas"], 28, nome)
+            pontos[nome] = est._pontos(det["termino_s"], det["voltas"], ref)
+        self.assertGreater(pontos["duas"] - pontos["uma"], 25.0)
+        res = est.avaliar(c, m, n_mc=300)
+        self.assertEqual(res["melhor"]["paradas"], 1)
+
+    def test_vida_do_pneu_obriga_paradas(self):
+        m = _modelos_constantes(**{MACIO: 86.0})
+        res = est.avaliar(self._tempo(duracao_s=1800, paradas_max=3,
+                                      perda_pit_s=25.0, vida_pneu={MACIO: 8}),
+                          m, n_mc=200)
+        self.assertEqual(res["melhor"]["paradas"], 2)
+        for e in res["finalistas"]:
+            self.assertTrue(all(n <= 8 for _c, n in e["stints"]), e["stints"])
+
+    def test_extras_entram_onde_acontecem(self):
+        m = _modelos_constantes(**{MACIO: 90.0})
+        volta = est.prever(m[MACIO], 0.0)
+        plano = {"stints": [(MACIO, 21)], "paradas": 0}
+        por_volta = self._tempo(duracao_s=1845, extras=[
+            est.tempo_extra("pelotão", 1.0, "volta")])
+        det = {}
+        d = est._simular_tempo(plano, por_volta, m, detalhe=det)
+        self.assertEqual(det["voltas"], 21)
+        self.assertAlmostEqual(det["extras_s"], 21.0)          # as voltas corridas
+        self.assertAlmostEqual(d, 20 + (1845 - 20 * (volta + 1)) / (volta + 1))
+        uma_vez = self._tempo(duracao_s=1845, extras=[
+            est.tempo_extra("largada", 10.0, "prova")])
+        det = {}
+        d = est._simular_tempo(plano, uma_vez, m, detalhe=det)
+        self.assertAlmostEqual(det["extras_s"], 10.0)
+        self.assertAlmostEqual(d, 20 + (1845 - 20 * volta - 10) / volta)
+        por_parada = self._tempo(duracao_s=1845, perda_pit_s=20.0, extras=[
+            est.tempo_extra("saída do box", 5.0, "parada")])
+        det = {}
+        est._simular_tempo({"stints": [(MACIO, 10), (MACIO, 11)], "paradas": 1},
+                           por_parada, m, detalhe=det)
+        self.assertAlmostEqual(det["extras_s"], 5.0)
+        self.assertEqual(det["paradas_s"], [20.0])
+
+    def test_paradas_obrigatorias_acontecem(self):
+        m = _modelos_constantes(**{MACIO: 90.0})
+        res = est.avaliar(self._tempo(duracao_s=1845, paradas_min=1,
+                                      paradas_max=1, perda_pit_s=20.0), m,
+                          n_mc=200)
+        for e in res["finalistas"]:
+            self.assertEqual(e["paradas"], 1)
+            self.assertEqual(len(e["determinista"]["paradas_s"]), 1)
+
+    def test_pneu_obrigatorio(self):
+        m = _modelos_constantes(**{MACIO: 86.0, MEDIO: 88.0})
+        res = est.avaliar(self._tempo(duracao_s=1800, paradas_max=1,
+                                      compostos_obrigatorios=[MEDIO]), m,
+                          n_mc=200)
+        for e in res["finalistas"]:
+            self.assertIn(MEDIO, [c for c, _n in e["stints"]])
+
+    def test_nada_cabe_explica(self):
+        m = _modelos_constantes(**{MACIO: 90.0})
+        res = est.avaliar(self._tempo(duracao_s=100, paradas_min=3,
+                                      paradas_max=3), m)
+        self.assertIn("erro", res)
+        self.assertIn("duração", res["erro"])
+
+    def test_monte_carlo_por_tempo(self):
+        m = _modelos_das_fotos()
+        res = est.avaliar(_corrida_das_fotos(duracao_s=2400.0), m, n_mc=800)
+        mc = res["melhor"]["mc"]
+        self.assertAlmostEqual(sum(mc["voltas_freq"].values()), 100.0)
+        self.assertAlmostEqual(mc["media_d"],
+                               res["melhor"]["determinista"]["distancia"],
+                               delta=0.05)
+        self.assertLessEqual(mc["termino_p05_s"], mc["termino_media_s"])
+        self.assertLessEqual(mc["termino_media_s"], mc["termino_p95_s"])
+        # o término mostrado é o das provas com o número de voltas mais
+        # provável — perto do determinista, que fez essas mesmas voltas
+        self.assertEqual(mc["voltas_moda"], res["melhor"]["determinista"]["voltas"])
+        self.assertAlmostEqual(mc["termino_moda_s"],
+                               res["melhor"]["determinista"]["termino_s"], delta=3.0)
+        self.assertLessEqual(mc["termino_moda_p05_s"], mc["termino_moda_s"])
+        self.assertLessEqual(mc["termino_moda_s"], mc["termino_moda_p95_s"])
+        self.assertAlmostEqual(mc["media_pontos"],
+                               res["melhor"]["determinista"]["pontos"], delta=4.0)
+        for e in res["finalistas"]:
+            self.assertGreaterEqual(e["delta_s"], -1e-9)
+            self.assertTrue(0.0 <= e["prob_melhor"] <= 100.0)
+        a = est.avaliar(_corrida_das_fotos(duracao_s=2400.0), m, n_mc=300,
+                        semente=5)
+        b = est.avaliar(_corrida_das_fotos(duracao_s=2400.0), m, n_mc=300,
+                        semente=5)
+        self.assertEqual(a["melhor"]["mc"]["media_pontos"],
+                         b["melhor"]["mc"]["media_pontos"])
+
+    def test_resumo_e_duracao(self):
+        self.assertTrue(self._tempo(duracao_s=3600).resumo().startswith("1 h de prova"))
+        self.assertEqual(est.duracao_str(2730), "45,5 min")
+        self.assertEqual(est.duracao_str(5400), "1 h 30 min")
+        self.assertEqual(est.duracao_str(1800), "30 min")
+        c = est.Corrida(27)
+        self.assertFalse(c.por_tempo)
+        self.assertTrue(c.resumo().startswith("27 voltas"))
+        self.assertNotIn("por_tempo", est.avaliar(_corrida_das_fotos(),
+                                                  _modelos_das_fotos(), n_mc=100))
+
+
 if __name__ == "__main__":
     unittest.main()
