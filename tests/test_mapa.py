@@ -370,5 +370,100 @@ class Gravacao(unittest.TestCase):
         self.assertEqual(len(mapa.ler(PISTA)["sessoes"]), 2)
 
 
+def _devagar(v, kmh=50.0):
+    """A mesma volta com o canal de velocidade baixo: o detector de box olha
+    o canal (13,6 s abaixo de 60 km/h aqui), não o espaço entre as posições."""
+    iv = I["speed_kmh"]
+    v.amostras = [a[:iv] + (kmh,) + a[iv + 1:] for a in v.amostras]
+    return v
+
+
+def _reabastece(v, litros=10.0):
+    """O tanque sobe na segunda metade da volta: parou no box de verdade."""
+    ic, meio = I["fuel"], len(v.amostras) // 2
+    v.amostras = [a if i < meio else a[:ic] + (a[ic] + litros,) + a[ic + 1:]
+                  for i, a in enumerate(v.amostras)]
+    return v
+
+
+class MapearLimites(unittest.TestCase):
+    """Regressão da 0.12.1: a volta de "Mapear limites" é devagar de
+    propósito. O detector de box via o trecho lento, o monitor a marcava como
+    box e a sessão de mapeamento inteira ficava fora do mapa ("sem volta
+    inteira livre")."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self._pasta = ses.SESSION_DIR
+        ses.SESSION_DIR = self.tmp
+
+    def tearDown(self):
+        ses.SESSION_DIR = self._pasta
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    @staticmethod
+    def _voltas(flags=("mapeamento",)):
+        return [_devagar(_volta(n, raspando_fora(n), flags=flags))
+                for n in range(1, 5)]
+
+    def test_trecho_lento_nao_tira_a_volta_de_mapeamento(self):
+        from gt7 import analysis as an
+        s = _sessao(self._voltas(), 18)
+        boxes = an.detectar_boxes(s)
+        self.assertEqual(len(boxes), 4)                 # o detector vê o trecho
+        self.assertTrue(all(b["so_lento"] for b in boxes))
+        self.assertEqual({cat for _, cat, _ in mapa.classificar(s)}, {"livre"})
+        r = mapa.resumir_sessao(s)
+        self.assertEqual((r["voltas"]["livres"], r["voltas"]["mapeamento"]), (4, 4))
+        self.assertTrue(r["bordas"])
+
+    def test_volta_lenta_fora_do_mapeamento_continua_box(self):
+        voltas = [_volta(n, por_fora(n)) for n in range(1, 5)]
+        voltas.append(_devagar(_volta(5, por_fora(5))))
+        cats = {v.numero: cat for v, cat, _ in mapa.classificar(_sessao(voltas, 19))}
+        self.assertEqual(cats[5], "restrita")
+        self.assertEqual({cats[n] for n in range(1, 5)}, {"livre"})
+
+    def test_mapeamento_que_reabasteceu_passou_pelo_box(self):
+        voltas = [_volta(n, por_fora(n), flags=["mapeamento"]) for n in range(1, 5)]
+        voltas.append(_reabastece(_volta(5, pelo_box(5), flags=["mapeamento"])))
+        r = mapa.resumir_sessao(_sessao(voltas, 20))
+        self.assertEqual((r["voltas"]["livres"], r["voltas"]["restritas"]), (4, 1))
+
+    def test_encerrar_pelo_monitor_nao_marca_box_e_a_sessao_entra(self):
+        import types
+        import gt7_monitor
+        rec = ses.SessionRecorder(PISTA, "", "", modo="sessao")
+        rec.iniciar()
+        rec.sessao.voltas = self._voltas(flags=())
+        nada = lambda *a, **k: None
+        aprendida = []
+        falso = types.SimpleNamespace(
+            recorder=rec, sessao=None, client=object(), _mapeando=True,
+            btn_sessao=types.SimpleNamespace(configure=nada),
+            lbl_sessao=types.SimpleNamespace(configure=nada),
+            _detectar_pista=nada,
+            _aprender_pista=lambda s, avisar=False: aprendida.append(avisar),
+            _atualizar_lista_voltas=nada, _atualizar_paineis=nada)
+        falso._marcar_boxes = (lambda s, **k:
+                               gt7_monitor.App._marcar_boxes(falso, s, **k))
+        gt7_monitor.App._toggle_sessao(falso)
+        s = falso.sessao
+        self.assertEqual(len(s.voltas), 4)
+        for v in s.voltas:
+            self.assertEqual(v.flags, ["mapeamento"])
+            self.assertFalse(v.incluida)               # fora das contas
+        self.assertEqual(aprendida, [True])
+        self.assertTrue(os.listdir(self.tmp))          # salvou
+        self.assertEqual(mapa.resumir_sessao(s)["voltas"]["livres"], 4)
+
+    def test_fora_do_mapeamento_o_monitor_marca_o_trecho_lento(self):
+        import types
+        import gt7_monitor
+        s = _sessao(self._voltas(flags=()), 21)
+        gt7_monitor.App._marcar_boxes(types.SimpleNamespace(), s)
+        self.assertTrue(all("box" in v.flags for v in s.voltas))
+
+
 if __name__ == "__main__":
     unittest.main()

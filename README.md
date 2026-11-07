@@ -900,7 +900,7 @@ De cada sessão entra:
 - as **bordas** que os pneus cruzaram, só nesses trechos aceitos.
 
 Volta de "Mapear limites" conta como livre mesmo devagar — é ela que vai
-rente às bordas.
+rente às bordas. Só reabastecer ou trocar pneu a faz contar como box.
 
 O que fica de fora, e por quê:
 
@@ -949,7 +949,8 @@ captura **Mapear limites**:
 1. Em Sessão → Capturar, escolha **"Mapear limites"** e abra a sessão.
 2. Ande devagar (60 a 100 km/h) com as rodas da **esquerda** passando pela
    borda — a linha entre asfalto e zebra e a borda de fora da zebra. Uma volta
-   assim, e outra com as rodas da **direita**.
+   assim, e outra com as rodas da **direita**. Mais devagar nas curvas
+   também serve; só abaixo de ~20 km/h os pneus deixam de marcar a borda.
 3. Encerre: o programa diz quanto de cada lado da volta ficou medido. As
    voltas dessa sessão ficam fora dos relatórios e da estratégia, e entram no
    mapa da pista.

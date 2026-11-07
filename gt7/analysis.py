@@ -538,7 +538,8 @@ def _box_da_volta(v: Lap) -> Optional[Dict[str, Any]]:
         queda = min(temps[r][i - jan] - temps[r][i] for r in RODAS)
         if queda > melhor_queda:
             melhor_queda, onde = queda, i
-    if melhor_queda > 20 and maior > 4.0:
+    troca = melhor_queda > 20 and maior > 4.0
+    if troca:
         sinais.append("troca de pneus (−%.0f °C nos quatro em 4 s)"
                       % melhor_queda)
         forte = True
@@ -553,6 +554,11 @@ def _box_da_volta(v: Lap) -> Optional[Dict[str, Any]]:
                              (0.5 if ganho > 1.0 else 0.0)),
             "dist_m": dist[trecho[0]] if trecho else 0.0,
             "duracao_lenta_s": maior,
+            # Só o trecho devagar, sem reabastecer nem trocar pneu. Numa
+            # volta de "Mapear limites", que é devagar de propósito, isso não
+            # é box: marcada como box, a volta saía do mapa e a sessão de
+            # mapeamento inteira se perdia (ver CHANGELOG 0.12.1).
+            "so_lento": ganho <= 1.0 and not troca,
         }
     c["box"] = achado
     return achado
@@ -589,7 +595,7 @@ def detectar_boxes(sessao: Session) -> List[Dict[str, Any]]:
                     if v.amostras and not v.parcial)
     if finais:
         tipica = finais[len(finais) // 2]
-        paradas = {id(a["lap"]) for a in achados}
+        paradas = {id(a["lap"]): a for a in achados}
         for k in range(1, len(voltas)):
             ant, v = voltas[k - 1], voltas[k]
             if (id(v) in paradas and id(ant) not in paradas and ant.amostras
@@ -599,7 +605,9 @@ def detectar_boxes(sessao: Session) -> List[Dict[str, Any]]:
                     "sinais": ["entrada no box (termina a %.0f km/h)"
                                % ant.amostras[-1][i_v]],
                     "confianca": 0.6, "dist_m": ant.distancia_m,
-                    "duracao_lenta_s": 0.0})
+                    "duracao_lenta_s": 0.0,
+                    # entrada de uma "parada" que é só trecho lento também é
+                    "so_lento": paradas[id(v)].get("so_lento", False)})
     return achados
 
 

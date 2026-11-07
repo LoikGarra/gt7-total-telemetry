@@ -73,6 +73,18 @@ class Boxes(unittest.TestCase):
         self.assertIn((6, "entrada"), achados)
         self.assertEqual(len(achados), 2)
 
+    def test_so_o_trecho_lento_fica_marcado_como_tal(self):
+        # "so_lento" deixa o monitor ignorar o trecho lento numa volta de
+        # "Mapear limites"; reabastecer é box de verdade (0.12.1)
+        achados = {b["volta"]: b for b in an.detectar_boxes(_corrida())}
+        self.assertFalse(achados[7]["so_lento"])       # reabasteceu
+        self.assertFalse(achados[6]["so_lento"])       # entrada dessa parada
+        devagar = Session(pista="Teste")
+        devagar.voltas = [_volta(1, 120.0, lambda f: 50.0, lambda f: 60.0 - 3 * f)]
+        b = an.detectar_boxes(devagar)
+        self.assertEqual(len(b), 1)
+        self.assertTrue(b[0]["so_lento"])
+
     def test_entrada_nao_corta_o_stint(self):
         stints = an.segmentar_stints(_corrida())
         self.assertEqual([st["numeros"] for st in stints],

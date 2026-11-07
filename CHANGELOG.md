@@ -12,6 +12,59 @@ etiqueta `vX.Y.Z` com o resumo dela (`git tag -n9` lista todas).
 
 ---
 
+## 0.12.1 — 06/11/2026 — "Mapear limites" perdia a sessão inteira
+
+Pergunta do piloto: o mapeamento da pista está funcionando? Nenhuma das 35
+sessões gravadas tem volta de mapeamento (conferido lendo os bancos só para
+leitura), então o modo nunca tinha rodado com dado real. Testado de ponta a
+ponta numa pasta temporária: sessões sintéticas de "Mapear limites" numa
+pista circular de ~4 km (12 m de largura, zebra num trecho), passadas pelo
+mesmo caminho do monitor ao encerrar (`App._toggle_sessao` com o gravador de
+verdade).
+
+**O defeito.** Ao encerrar, o monitor roda `_marcar_boxes` antes de marcar
+as voltas como "mapeamento". O detector de box tem um sinal forte "mais de
+10 s abaixo de 60 km/h" — que é justamente o que uma volta de mapeamento
+faz (o diálogo pede 60 a 100 km/h; rente à borda, numa curva lenta, se anda
+menos). A volta ganhava a marcação "box" e, no mapa, `classificar` a punha
+como restrita **antes** da exceção que já existia para mapeamento (que só
+cobria box detectado sem marcação). Sem nenhuma volta livre, a sessão não
+tinha linha e não entrava no mapa; a janela dizia "A sessão não teve volta
+inteira para entrar no mapa".
+
+| Sessão de mapeamento (4 voltas, rodas da esquerda e da direita) | 0.12.0 | 0.12.1 |
+|---|---|---|
+| 70 km/h o tempo todo | entra: borda medida em 81% / 49% | igual |
+| 70 km/h com 220 m a 50 km/h (16 s abaixo de 60) | 4 voltas marcadas "box"; **nada no mapa** | entra: 81% / 49% |
+| 58 km/h o tempo todo | idem, nada no mapa | entra: 81% / 48% |
+
+**A correção.** O detector passa a dizer quando o box é **só o trecho
+lento** (`so_lento`: sem reabastecer e sem trocar pneu; a volta de entrada
+herda o da parada). Numa sessão de "Mapear limites", o monitor não marca box
+por isso, e `mapa.classificar` também não tira a volta de mapeamento por
+isso. Reabastecer ou trocar pneu continua sendo box (a volta passou pelo pit
+lane, que não pode entrar no mapa). Fora do mapeamento nada muda: volta
+lenta continua box.
+
+O resumo das sessões já gravadas não muda (nenhuma tem volta de
+mapeamento; para as outras voltas a regra é a mesma), por isso o
+`mapa.VERSAO` ficou em 1.
+
+Também conferido: abaixo de ~18 km/h os pneus deixam de dar ponto de borda
+(o rumo precisa de 0,5 m em 0,1 s) — devagar pode, parado não. Numa pista
+de ~2 km, as voltas rente à borda de dentro e de fora diferem 2,5% no
+comprimento e continuam inteiras (o corte de parcial é 3%).
+
+Testes: 5 novos em `test_mapa.py` (`MapearLimites`: volta lenta de
+mapeamento continua livre e dá bordas; volta lenta fora do mapeamento
+continua box; mapeamento que reabasteceu passou pelo box; encerrar pelo
+monitor não marca box, salva e soma ao mapa; fora do mapeamento o monitor
+marca) e 1 em `test_box.py` (`so_lento`). Rodados contra o código da
+0.12.0, os 4 que tocam no defeito falham; os outros 2 garantem que fora do
+mapeamento nada mudou. 244 em 3.14 e 3.13.
+
+---
+
 ## 0.12.0 — 06/11/2026 — A conta decide quantas paradas
 
 Pedido: o campo "Paradas no máximo" não faz sentido. O piloto diz só o que o

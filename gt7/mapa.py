@@ -226,12 +226,21 @@ def classificar(sessao: Session) -> List[Tuple[Lap, str, str]]:
     Livre: começou e terminou na linha, sem box, comprimento a até 3% do
     típico. Volta de "Mapear limites" é livre mesmo devagar: a detecção de
     box veria o trecho lento e a tiraria — e é ela que vai rente às bordas.
+    Se ela reabasteceu ou trocou pneu, passou pelo box de verdade: restrita,
+    para o pit lane não entrar na faixa.
     """
-    boxes: Dict[int, str] = {}
+    boxes: Dict[int, Dict[str, Any]] = {}
     try:
-        boxes = {id(b["lap"]): b["tipo"] for b in an.detectar_boxes(sessao)}
+        boxes = {id(b["lap"]): b for b in an.detectar_boxes(sessao)}
     except Exception:
         _reg.exception("falha ao detectar boxes para o mapa")
+
+    def box_detectado(v: Lap) -> bool:
+        b = boxes.get(id(v))
+        if b is None:
+            return False
+        return not ("mapeamento" in v.flags and b.get("so_lento"))
+
     inteiras = sorted(v.distancia_m for v in sessao.voltas
                       if not v.parcial and len(v.amostras) >= 60)
     tipica = inteiras[len(inteiras) // 2] if inteiras else 0.0
@@ -243,8 +252,8 @@ def classificar(sessao: Session) -> List[Tuple[Lap, str, str]]:
             motivo = "parcial"
         elif "box" in v.flags:
             motivo = "box"
-        elif id(v) in boxes and "mapeamento" not in v.flags:
-            motivo = "box (%s)" % boxes[id(v)]
+        elif box_detectado(v):
+            motivo = "box (%s)" % boxes[id(v)]["tipo"]
         elif tipica and abs(v.distancia_m - tipica) > 0.03 * tipica:
             motivo = "%.0f m, típico %.0f m" % (v.distancia_m, tipica)
         else:

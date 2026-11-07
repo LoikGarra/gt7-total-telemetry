@@ -1,7 +1,8 @@
 # Estado do projeto — Telemetria GT7
 
-**Versão atual: 0.12.0 (06/11/2026)** · commit `7a55d73` · etiqueta `v0.12.0` ·
-ramo `main`, igual ao `origin` (GitHub `LoikGarra/gt7-total-telemetry`, privado).
+**Versão atual: 0.12.1 (06/11/2026)** · ramo `main` · GitHub
+`LoikGarra/gt7-total-telemetry`, privado. O último commit e as etiquetas:
+`git log -1` e `git tag -n1`.
 
 Este arquivo é o retrato completo do programa: o que ele faz, como faz, por
 onde passou, o que ainda está errado e como se testa. Foi escrito para que
@@ -16,7 +17,10 @@ reler a conversa inteira.
    porquê de cada decisão e os números medidos;
 4. o `README.md`, que é o manual de uso para o piloto.
 
-O `devlog.md` é o diário pessoal do usuário: **não editar sem pedido**.
+O `devlog.md` é o diário pessoal do usuário: **não editar sem pedido**. Ele
+começa com "pra quem chegou agora" (o básico, um glossário, as regras e a
+linha do tempo) e conta a história em ordem, em linguagem simples — bom para
+quem nunca viu o projeto.
 
 > **Manter atualizado.** A cada versão nova, atualize o cabeçalho, a seção
 > 14 (histórico), a 15 (testes) e a 16 (defeitos).
@@ -73,7 +77,7 @@ Tk e em SVG no HTML, sem matplotlib.
 | programas da raiz | ~3.450 |
 | `tests/`, 13 arquivos | ~4.070 |
 
-São **238 testes automatizados**, todos passando em Python 3.14 (Tk 9.0) e
+São **244 testes automatizados**, todos passando em Python 3.14 (Tk 9.0) e
 em Python 3.13 (Tk 8.6), em cerca de 53 s.
 
 **Quem usa:** um piloto de GT7, o usuário, que treina e corre provas online
@@ -226,7 +230,7 @@ PS5 ──UDP 33740 (Salsa20)──► client.GT7Client (thread)
 
 | Módulo | Linhas | Para que serve | Principais nomes |
 |---|---|---|---|
-| `__init__.py` | 3 | `__version__ = "0.12.0"` | |
+| `__init__.py` | 3 | `__version__ = "0.12.1"` | |
 | `protocol.py` | 408 | layout binário declarativo dos pacotes A/B/~/C, decifragem, parsing, campos derivados | `Field`, `decrypt`, `encrypt`, `parse`, `decode`, `add_derived`, `decode_flags`, `DecodeError` |
 | `salsa20.py` | 94 | Salsa20 em Python puro, usado quando falta o `pycryptodome` (validado byte a byte contra ele) | |
 | `client.py` | 357 | thread UDP: heartbeat, recepção, decodificação, estatísticas, rodízio C → ~ → B → A no modo `auto` | `GT7Client` |
@@ -956,6 +960,7 @@ O git começa na 0.1.0. Antes dele, as entradas datadas do CHANGELOG (05 a
 | 0.10.0 | 05/11 | Arrastar o mapa e zoom no ponto do mouse | explicação das bolinhas vermelhas ("pneus fora" na legenda); modo **livre**; botão do meio arrasta; roda amplia no ponto do mouse; `ao_mudar_modo`; escala mínima de 0,5 → 0,1 | ~210 |
 | 0.11.0 | 06/11 | Estratégia para prova por tempo | `Corrida(duracao_s)`; `enumerar_por_tempo`; `_Tabelas`; `monte_carlo_tempo`; critério do tempo equivalente (o 1º critério, a distância no zero, estava errado); término pela moda de voltas; campos "Prova por" e "Duração (min)" | 227 |
 | 0.12.0 | 06/11 | A conta decide quantas paradas | campo "Paradas no máximo" removido; busca por conjunto de pneus + programação dinâmica k-best; sobe paradas até piorar duas vezes (teto 30); prova por tempo reaproveita a busca (saíram `_plano_por_tempo`, `_prefixos`, `_primeira_passagem`); finalistas variadas; descrição curta na tabela; inventário regravado (só perdeu os 2 itens removidos de propósito) | 237 → 238 |
+| 0.12.1 | 06/11 | "Mapear limites" perdia a sessão inteira | pergunta "o mapeamento está funcional?": o modo nunca tinha rodado com dado real. **Defeito:** ao encerrar, o detector de box (mais de 10 s abaixo de 60 km/h) marcava as voltas lentas de mapeamento como "box", e o mapa as tirava: a sessão inteira ficava fora ("sem volta inteira livre"). Agora o box que é **só trecho lento** (`so_lento`) não conta numa volta de mapeamento; reabastecer ou trocar pneu continua contando. `mapa.VERSAO` não mudou | 244 |
 
 Há também o commit `e9a1828`, "Dados aprendidos em Suzuka, Spa e Yas Marina
 (até 04/11)", só com dados: não sobe versão.
@@ -977,8 +982,8 @@ Há também o commit `e9a1828`, "Dados aprendidos em Suzuka, Spa e Yas Marina
 
 ## 15. Testes automatizados
 
-`python -m unittest discover -s tests -v`: só biblioteca padrão, **238
-testes**, ~53 s, passando no 3.14 e no 3.13. Os testes com Tk abrem janelas
+`python -m unittest discover -s tests -v`: só biblioteca padrão, **244
+testes**, ~55 s, passando no 3.14 e no 3.13. Os testes com Tk abrem janelas
 reais, escondidas. As sessões são montadas em memória ou em pastas
 temporárias; **nenhum teste toca em `sessoes/`**.
 
@@ -990,11 +995,11 @@ temporárias; **nenhum teste toca em `sessoes/`**.
 | `test_ui_estrategia.py` | 22 | a aba Estratégia com Tk real |
 | `test_tracks.py` | 19 | reconhecimento de pista |
 | `test_limites.py` | 18 | piso, bordas, acúmulo, comunidade |
-| `test_mapa.py` | 13 | mapa acumulado |
+| `test_mapa.py` | 18 | mapa acumulado, "Mapear limites" |
 | `test_csv.py` | 13 | CSV da sessão e da barra |
 | `test_session.py` | 12 | parciais, largada, tanque |
 | `test_replay.py` | 10 | gravação de replay |
-| `test_box.py` | 7 | boxes e marcações |
+| `test_box.py` | 8 | boxes e marcações |
 | `test_ui_inventario.py` | 4 | nada da interface sumiu |
 
 **Lista completa, por arquivo e classe:**
@@ -1209,6 +1214,12 @@ temporárias; **nenhum teste toca em `sessoes/`**.
     - `contribuir_uma_vez_e_refazer_se_a_sessao_muda`;
     - `corredor_para_o_desenho_e_remover`;
     - `varrer_junta_as_sessoes_gravadas_da_pista`.
+  - `MapearLimites` (0.12.1, regressão do box nas voltas lentas):
+    - `trecho_lento_nao_tira_a_volta_de_mapeamento`;
+    - `volta_lenta_fora_do_mapeamento_continua_box`;
+    - `mapeamento_que_reabasteceu_passou_pelo_box`;
+    - `encerrar_pelo_monitor_nao_marca_box_e_a_sessao_entra`;
+    - `fora_do_mapeamento_o_monitor_marca_o_trecho_lento`.
 - **`test_csv.py`**
   - `ExportarCsv`:
     - `sessao_inteira_uma_linha_por_amostra`;
@@ -1255,6 +1266,7 @@ temporárias; **nenhum teste toca em `sessoes/`**.
 - **`test_box.py`**
   - `Boxes`:
     - `parada_e_entrada`;
+    - `so_o_trecho_lento_fica_marcado_como_tal` (0.12.1);
     - `entrada_nao_corta_o_stint`;
     - `deteccao_fica_no_cache_da_volta`;
     - `parada_logo_depois_da_linha_nao_e_largada`.
@@ -1372,8 +1384,9 @@ impreciso, aproximado ou faltando.
 21. **Comentário em `session.py`:** na lista `CHANNELS`, o canal `surface`
     diz "(T/C/D)". O certo é T/C/**G**. Só o comentário está errado; o
     código usa `rodas_fora` corretamente.
-22. **O CHANGELOG da 0.12.0 diz 237 testes,** mas a bateria roda 238
-    (conferido em 06/11/2026, nos dois Pythons).
+22. **O CHANGELOG da 0.12.0 diz 237 testes,** mas naquela versão a bateria
+    rodava 238 (conferido em 06/11/2026, nos dois Pythons). Na 0.12.1 são
+    244.
 23. **Sessões de simulador antigas** (antes da correção do `sway`, set/2026)
     mostram balanço sem sentido. Regravar se for usá-las.
 
@@ -1404,6 +1417,9 @@ As do `CLAUDE.md` e do README, em ordem de valor para o piloto:
 6. **Biblioteca de voltas de referência** com busca por carro e pista. Já
    dá para capturar com "Uma volta só" + marcação "referência".
 7. Mais bordas medidas em Yas Marina, Suzuka e Spa (modo "Mapear limites").
+   O modo **nunca rodou com dado real** (nenhuma sessão gravada tem volta de
+   mapeamento; a 0.12.1 foi conferida com sessões sintéticas): na primeira
+   sessão de verdade, conferir o que a janela "Mapa da pista..." diz.
 8. **Descoberta do console por broadcast.**
 
 ---

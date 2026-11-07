@@ -770,7 +770,8 @@ class App(tk.Tk):
                             if rec.espera else ""))
             else:
                 self._detectar_pista(self.sessao)
-                self._marcar_boxes(self.sessao)
+                self._marcar_boxes(self.sessao,
+                                   mapeando=getattr(self, "_mapeando", False))
                 if getattr(self, "_mapeando", False):
                     # volta devagar rente à borda não é volta de corrida
                     for v in self.sessao.voltas:
@@ -1538,10 +1539,18 @@ class App(tk.Tk):
         ttk.Button(janela, text="Salvar", command=salvar).pack(pady=12)
         ent.bind("<Return>", lambda _e: salvar())
 
-    def _marcar_boxes(self, sessao):
-        """Marca automaticamente as voltas com sinal de parada nos boxes."""
+    def _marcar_boxes(self, sessao, mapeando: bool = False):
+        """Marca automaticamente as voltas com sinal de parada nos boxes.
+
+        Em "Mapear limites" a volta é devagar de propósito: o trecho lento
+        sozinho não é box. Marcada, ela virava "restrita" no mapa e a sessão
+        de mapeamento inteira ficava de fora. Reabastecer ou trocar pneu
+        continua sendo box (o pit lane não pode entrar no mapa).
+        """
         try:
             for b in an.detectar_boxes(sessao):
+                if mapeando and b.get("so_lento"):
+                    continue
                 v = b["lap"]
                 if "box" not in v.flags:
                     v.flags.append("box")
