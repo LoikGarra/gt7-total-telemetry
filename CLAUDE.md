@@ -14,7 +14,9 @@ real é o `pycryptodome` (opcional, acelera o Salsa20).
   proposital e já custou caro (ex.: `ai.py` fala com o CLI por arquivos, não
   por pipe; ajuste da estratégia *recusa* separar pneu e combustível com
   |r| >= 0,97).
-- `devlog.md` — diário pessoal do usuário. Não editar sem pedido.
+- `devlog.md` — diário pessoal do usuário: o básico para quem chega ("pra
+  quem chegou agora") e a história em ordem, em linguagem simples. Não
+  editar sem pedido.
 
 ## Rodar e testar
 
