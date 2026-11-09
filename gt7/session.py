@@ -598,7 +598,23 @@ def _refazer_fora(amostras: List[tuple]) -> List[tuple]:
 
 
 def carregar(caminho: str) -> Session:
+    # Fecha o banco mesmo quando a leitura falha: no Windows, a conexão
+    # esquecida aberta prendia o arquivo estragado (não dava para apagar nem
+    # mover até fechar o programa).
     con = sqlite3.connect(caminho)
+    try:
+        s = _ler_sessao(con, caminho)
+    finally:
+        con.close()
+    _consertar_tempos(s)
+    marcar_parciais(s)
+    marcar_incompletas(s)
+    marcar_largadas(s)
+    consertar_largadas_antigas(s)
+    return s
+
+
+def _ler_sessao(con: sqlite3.Connection, caminho: str) -> Session:
     cur = con.cursor()
     cur.execute("SELECT * FROM sessao")
     # lê por nome de coluna: arquivos gravados por versões antigas continuam abrindo
@@ -643,12 +659,42 @@ def carregar(caminho: str) -> Session:
             "SELECT %s FROM amostra WHERE volta_id=? ORDER BY rowid" % campos,
             (vid,))))
         s.voltas.append(v)
-    con.close()
-    _consertar_tempos(s)
-    marcar_parciais(s)
-    marcar_incompletas(s)
-    marcar_largadas(s)
     return s
+
+
+def consertar_largadas_antigas(sessao: "Session") -> int:
+    """Troca por "box" a marcação "largada" que a 0.5.0 pôs na volta da
+    parada (só na memória: o arquivo fica como está até ser regravado).
+
+    Até a 0.5.1, a volta que começava devagar no pit lane virava "largada"
+    (corrida de 26/10/2026, volta 14: parou no box logo depois da linha). A
+    regra foi corrigida, mas a marcação ficou gravada nas sessões daquela
+    época. Só troca volta que não é a 1 e que o detector de box vê como
+    parada — a "largada" de verdade é a volta 1.
+    """
+    suspeitas = [v for v in sessao.voltas
+                 if v.numero != 1 and "largada" in v.flags]
+    if not suspeitas:
+        return 0
+    from . import analysis as an          # aqui: analysis importa este módulo
+    try:
+        paradas = {id(b["lap"]) for b in an.detectar_boxes(sessao)
+                   if b.get("tipo") == "parada"}
+    except Exception:
+        _reg.exception("falha ao conferir as marcações de largada antigas")
+        return 0
+    n = 0
+    for v in suspeitas:
+        if id(v) in paradas:
+            v.flags = [f for f in v.flags if f != "largada"]
+            if "box" not in v.flags:
+                v.flags.append("box")
+            v.incluida = False
+            n += 1
+    if n:
+        _reg.info("%d volta(s) de parada marcadas como \"largada\" (defeito da "
+                  "0.5.0) passaram a \"box\"", n)
+    return n
 
 
 def atualizar_inclusao(caminho: str, inclusoes: Dict[int, bool]) -> None:

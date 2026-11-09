@@ -804,7 +804,7 @@ class MapaPista(Base):
                 f = fontes.get(chave) or ""
                 trecho: List[float] = []
                 for i, p in enumerate(pts):
-                    if i < len(f) and f[i] in "MLCI":
+                    if i < len(f) and f[i] in "MLCIB":
                         trecho += [p[0], p[1]]
                         continue
                     if len(trecho) >= 4:
@@ -1230,8 +1230,16 @@ class DiagramaGG(Base):
         vs = [v for _x, _y, v in self.pontos]
         v0, v1 = min(vs), max(vs)
         span = (v1 - v0) or 1.0
+        # Ponto que cai em cima de outro já desenhado (a 2 px) não aparece
+        # e custa um item do canvas: eram 1200 círculos por volta, ~0,1 s a
+        # cada volta escolhida na aba Voltas (0.15.0).
+        ocupados = set()
         for gx, gy, vel in self.pontos:
             px, py = ex(gx), ey(gy)
+            chave = (int(px // 2), int(py // 2))
+            if chave in ocupados:
+                continue
+            ocupados.add(chave)
             cor = interp_cor(RAMPA_SEQ, (vel - v0) / span)
             self.create_oval(px - 1.6, py - 1.6, px + 1.6, py + 1.6,
                              fill=cor, outline="")

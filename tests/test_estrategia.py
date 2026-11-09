@@ -365,14 +365,18 @@ class SessoesETreino(unittest.TestCase):
                   86.425, 88.215, 89.483, 87.269]
         m = est.modelos_da_sessao(_sessao(MACIO, tempos))[MACIO]
         self.assertNotIn(95.466, m["voltas_s"])
-        self.assertEqual(len(m["voltas_s"]), 10)
-        self.assertEqual([a[0] for a in m["atipicas"]], [6])
-        self.assertLess(m["sigma"], 1.2)       # era 2,7 com a volta junto
+        # 0.15.0: 88,215 e 89,483 em sequência (o ritmo volta a 87,3 depois)
+        # também saem — antes ficavam e viravam "desgaste" de +0,18 s/volta
+        self.assertEqual(len(m["voltas_s"]), 8)
+        self.assertEqual([a[0] for a in m["atipicas"]], [6, 9, 10])
+        self.assertLess(m["sigma"], 0.3)       # era 2,7 com tudo, 0,82 sem a 6
+        self.assertLess(abs(est.degradacao_por_volta(m)), 0.08)
         # a idade das voltas seguintes continua contando a volta descartada
         self.assertIn(6.0, m["idades"])
         self.assertNotIn(5.0, m["idades"])
+        self.assertIn(10.0, m["idades"])        # a última, 87,269, fica
         frases = est.descrever_atipicas({MACIO: m})
-        self.assertEqual(len(frases), 1)
+        self.assertEqual(len(frases), 3)
         self.assertIn("volta 6", frases[0])
         self.assertIn("1:35.466", frases[0])
 
@@ -383,6 +387,19 @@ class SessoesETreino(unittest.TestCase):
     def test_pneu_despencando_no_fim_nao_e_pico(self):
         tempos = [86.6, 86.6, 86.7, 86.7, 86.8, 92.5]
         self.assertEqual(est._voltas_atipicas(tempos), {})
+
+    def test_incidente_de_varias_voltas_fica_fora(self):
+        # duas voltas ruins seguidas e o ritmo voltando depois
+        tempos = [86.6, 86.6, 86.5, 86.7, 88.3, 89.5, 86.8, 86.7]
+        self.assertEqual(sorted(est._voltas_atipicas(tempos)), [4, 5])
+        # três seguidas
+        tempos = [86.6, 86.6, 88.0, 88.4, 88.1, 86.7, 86.6]
+        self.assertEqual(sorted(est._voltas_atipicas(tempos)), [2, 3, 4])
+
+    def test_tanque_esvaziando_e_pneu_esquentando_nao_sao_incidente(self):
+        self.assertEqual(est._voltas_atipicas([88.0, 87.8, 87.6, 87.5, 87.6, 87.8]), {})
+        self.assertEqual(est._voltas_atipicas([88.4, 87.6, 87.0, 86.9, 86.9, 87.0]), {})
+        self.assertEqual(est._voltas_atipicas([86.6, 86.8, 87.1, 87.5, 88.0, 88.6]), {})
 
     def test_oscilacao_normal_nao_e_pico(self):
         self.assertEqual(est._voltas_atipicas(FOTO_MACIO), {})
@@ -997,6 +1014,82 @@ class CombustivelInicial(unittest.TestCase):
         m = {MACIO: est.modelo_manual(MACIO, 86.0)}
         res = est.avaliar(est.Corrida(10, combustivel_inicial_l=20.0), m, n_mc=50)
         self.assertTrue(any("sem consumo conhecido" in a for a in res["avisos"]))
+
+
+class ConsumoNaProva(unittest.TestCase):
+    """0.15.0: treino num modo sem consumo (o tanque fica em 100 L, como em
+    Suzuka, Spa e Yas Marina em 03-04/11) e o consumo informado da prova."""
+
+    @staticmethod
+    def _sem_consumo():
+        r = random.Random(4)
+        sessoes = [_sessao(MACIO, [86.0 + r.gauss(0, 0.05) for _ in range(8)],
+                           consumo=0.0) for _ in range(2)]
+        return est.modelos_das_sessoes(sessoes, forma="constante")
+
+    def test_treino_sem_consumo_avisa(self):
+        m = self._sem_consumo()
+        self.assertEqual(m[MACIO]["consumo_l_volta"], 0.0)
+        self.assertTrue(m[MACIO]["combustivel_constante"])
+        res = est.avaliar(est.Corrida(30, perda_pit_s=30.0), m, n_mc=100)
+        self.assertTrue(any("o combustível não baixou no treino" in a
+                            for a in res["avisos"]), res["avisos"])
+        # e não a mensagem enganosa de antes
+        self.assertFalse(any("correlação 0.000" in a for a in res["avisos"]))
+        self.assertEqual(res["melhor"]["paradas"], 0)     # tanque infinito
+
+    def test_consumo_da_prova_vale_no_lugar_do_medido(self):
+        m = self._sem_consumo()
+        c = est.Corrida(30, perda_pit_s=30.0, consumo_prova_l=6.0, mult_consumo=3.0)
+        self.assertEqual(est._tetos_por_composto(c, m, [MACIO], 30)[MACIO], 16)
+        res = est.avaliar(c, m, n_mc=100)
+        self.assertGreaterEqual(res["melhor"]["paradas"], 1)
+        self.assertTrue(all(n <= 16 for _c, n in res["melhor"]["stints"]))
+        self.assertFalse(any("não baixou" in a for a in res["avisos"]))
+        self.assertTrue(any("vale o consumo informado da prova" in n_
+                            for n_ in res["notas"]))
+        self.assertIn("consumo 6 L/volta", c.resumo())
+
+    def test_consumo_da_prova_tambem_vale_para_o_treino_com_consumo(self):
+        m = _modelos_das_fotos()                       # macio 3,2 L, médio 2,4 L
+        c = _corrida_das_fotos(consumo_prova_l=10.0)
+        tetos = est._tetos_por_composto(c, m, list(m), 27)
+        self.assertEqual(tetos[MEDIO], 10)             # 100 L / 10 L
+        sem = est.tempo_determinista({"stints": [(MACIO, 13), (MACIO, 14)]},
+                                     _corrida_das_fotos(), m)["tempo_s"]
+        com = est.tempo_determinista({"stints": [(MACIO, 13), (MACIO, 14)]}, c, m)["tempo_s"]
+        self.assertAlmostEqual(sem, com, places=6)    # pneu e tanque juntos: só limita
+
+
+class AvisoECancelamento(unittest.TestCase):
+    """0.15.0: a conta diz em que etapa está e pode ser cancelada."""
+
+    def test_aviso_conta_as_etapas_e_nao_muda_a_conta(self):
+        etapas = []
+        m = _modelos_das_fotos()
+        a = est.avaliar(_corrida_das_fotos(), m, n_mc=300, semente=9,
+                        aviso=lambda t: etapas.append(t) or True)
+        b = est.avaliar(_corrida_das_fotos(), m, n_mc=300, semente=9)
+        self.assertEqual(a["melhor"]["mc"]["media_s"], b["melhor"]["mc"]["media_s"])
+        self.assertIn("testando 0 parada(s)", etapas)
+        self.assertTrue(any(t.startswith("Monte Carlo: finalista 1 de") for t in etapas))
+
+    def test_aviso_falso_cancela(self):
+        chamadas = []
+
+        def aviso(texto):
+            chamadas.append(texto)
+            return len(chamadas) < 2
+        with self.assertRaises(est.Cancelado):
+            est.avaliar(_corrida_das_fotos(), _modelos_das_fotos(), n_mc=300,
+                        aviso=aviso)
+        self.assertEqual(len(chamadas), 2)
+
+    def test_prova_por_tempo_tambem_avisa(self):
+        etapas = []
+        est.avaliar(_corrida_das_fotos(duracao_s=1800.0), _modelos_das_fotos(),
+                    n_mc=100, aviso=lambda t: etapas.append(t) or True)
+        self.assertTrue(any(t.startswith("testando provas de") for t in etapas))
 
 
 if __name__ == "__main__":

@@ -53,6 +53,12 @@ _reg = log.obter("mapa")
 PASTA = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                      "dados", "mapas")
 VERSAO = 1               # muda quando muda o resumo de uma sessão
+# Muda quando muda a MONTAGEM (o que se faz com os resumos guardados): o mapa
+# montado por uma versão anterior é remontado na próxima vez que uma sessão
+# da pista é aberta ou encerrada, sem refazer os resumos. 2 = borda cercada
+# pelos pneus (0.15.0); sem isso, o mapa de Suzuka já gravado só a ganharia
+# com "Recalcular" ou com uma sessão nova.
+MONTAGEM = 2
 
 PASSO_M = 2.0            # espaçamento dos pontos da referência
 CELULA_M = 25.0          # grade de busca: acha qualquer ponto a até 25 m
@@ -70,6 +76,7 @@ JANELA = 2               # filtro das bordas: ±2 pontos (10 m)
 MAD_K = 3.0
 MAD_MIN_M = 0.6
 LARGURA_PADRAO_M = 5.0   # meia largura quando não há nada medido nem usado
+MONTADA_MAX_M = 2.5      # borda cercada: pneu dentro e pneu fora a até isto
 FORA_DA_LINHA_M = 15.0   # linha de sessão a mais que isto da referência: outro traçado
 DIVERGENCIA_MAX = 0.05   # fração da linha que pode estar fora antes de recusar
 
@@ -677,6 +684,23 @@ def montar(resumos: Dict[str, Dict[str, Any]], pista: str = "",
                        if faixa[lado][k] is None or sinal * (o - faixa[lado][k]) > 0]
                       for k in range(n))]
 
+    # --- borda cercada pelos pneus (carro montado na borda) ---
+    # Um pneu no asfalto ou na zebra (a faixa) e outro fora dele, logo além
+    # (o limite de fora), a menos de MONTADA_MAX_M um do outro: a borda está
+    # entre os dois. Fica no meio, com erro de no máximo metade do cerco.
+    # É o que o "Mapear limites" mais produz — na sessão real de Suzuka
+    # (08/11/2026) o carro ficou montado na borda em 70-74% das voltas, e
+    # só a troca de piso de cada pneu virava medida: 23% e 11% (0.15.0).
+    montada: Dict[str, List[Optional[float]]] = {}
+    for lado, sinal in (("dir", 1.0), ("esq", -1.0)):
+        m_l: List[Optional[float]] = [None] * n
+        for k in range(n):
+            fx, lf = faixa[lado][k], limite_fora[lado][k]
+            if (fx is not None and lf is not None
+                    and 0.0 < sinal * (lf - fx) <= MONTADA_MAX_M):
+                m_l[k] = (fx + lf) / 2.0
+        montada[lado] = m_l
+
     # --- borda final ---
     # Interpolar entre duas medidas só vale onde os pneus continuaram perto
     # daquela borda: rodando numa zebra comprida, sim; entre os ápices de
@@ -715,6 +739,11 @@ def montar(resumos: Dict[str, Dict[str, Any]], pista: str = "",
         for k in range(n):
             if o[k] is None and pequenas[k] is not None:
                 o[k], f[k] = pequenas[k], "I"
+        # cercada pelos pneus: vale mais que o levantamento importado (que
+        # mede o fim do asfalto, não a borda) e que a interpolação longa
+        for k in range(n):
+            if o[k] is None and montada[lado][k] is not None:
+                o[k], f[k] = montada[lado][k], "B"
         for k in range(n):
             if o[k] is not None or imp[k] is None:
                 continue
@@ -777,7 +806,7 @@ def montar(resumos: Dict[str, Dict[str, Any]], pista: str = "",
 
     larg = [final["dir"][k] - final["esq"][k] for k in range(n)]
     return {
-        "versao": VERSAO, "pista": pista,
+        "versao": VERSAO, "montagem": MONTAGEM, "pista": pista,
         "atualizado": datetime.now().isoformat(timespec="seconds"),
         "passo_m": PASSO_M, "referencia_de": chave_ref,
         "referencia": [[round(x, 2), round(z, 2)] for x, z in ref.p],
@@ -801,6 +830,8 @@ def montar(resumos: Dict[str, Dict[str, Any]], pista: str = "",
             "importada_esq": cobertura(fontes["esq"], "C"),
             "interpolada_dir": cobertura(fontes["dir"], "I"),
             "interpolada_esq": cobertura(fontes["esq"], "I"),
+            "montada_dir": cobertura(fontes["dir"], "B"),
+            "montada_esq": cobertura(fontes["esq"], "B"),
         },
     }
 
@@ -876,7 +907,12 @@ def contribuir(pista: str, sessao: Session, forcar: bool = False
         antigo = d["sessoes"].get(chave)
         if (not forcar and antigo and d["mapa"]
                 and antigo.get("assinatura") == assinatura(sessao)):
-            return d["mapa"]
+            if d["mapa"].get("montagem", 1) == MONTAGEM:
+                return d["mapa"]
+            # resumo igual, montagem antiga: só remonta
+            _reg.info("mapa de %s montado pela versão %s da montagem: remontando",
+                      pista, d["mapa"].get("montagem", 1))
+            return _remontar(pista, d)
         d["sessoes"][chave] = resumir_sessao(sessao)
         return _remontar(pista, d)
 
@@ -1050,6 +1086,9 @@ def resumo_texto(corr: Dict[str, Any]) -> str:
              "pelos seus pneus em %.0f%% da volta do lado esquerdo e %.0f%% do "
              "direito" % (len(m["sessoes"]), v["livres"] + v["restritas"],
                           100 * e["medida_esq"], 100 * e["medida_dir"]))
+    if e.get("montada_esq", 0) + e.get("montada_dir", 0) > 0:
+        texto += (", cercada pelos pneus (carro montado na borda) em mais "
+                  "%.0f%% e %.0f%%" % (100 * e["montada_esq"], 100 * e["montada_dir"]))
     if e.get("importada_esq", 0) + e.get("importada_dir", 0) > 0:
         texto += (", por levantamento importado em mais %.0f%% e %.0f%%"
                   % (100 * e["importada_esq"], 100 * e["importada_dir"]))

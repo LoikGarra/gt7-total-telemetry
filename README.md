@@ -130,7 +130,10 @@ python gt7_simulator.py --comprimento 2600 --elevacao 35 --variacao 1.4 --degrad
 
 `--semente` fixa o sorteio: a mesma linha de comando gera a mesma sessão, o
 que serve para comparar o comportamento do monitor antes e depois de uma
-mudança. `--voltas N` encerra sozinho depois de N voltas.
+mudança. `--voltas N` encerra sozinho depois de N voltas. `--hz 600` roda a
+simulação 10 vezes mais rápida (para testes): no Windows o relógio anda de
+~15,6 em ~15,6 ms, e o simulador manda em rajada os pacotes que atrasaram
+(até 50 por vez) — 600 por segundo medidos.
 
 #### Como a variabilidade é sorteada
 
@@ -242,6 +245,9 @@ aba Sessão); **Exportar pacote atual
 
 A barra inferior mostra pacotes recebidos, decodificados, perdidos (por lacuna
 no `packet_id`), erros de decodificação, heartbeats enviados e a taxa em Hz.
+Pacote que a rede entrega atrasado ou repetido (até 120 `packet_id` atrás do
+último) é descartado — já ficou contado no buraco que deixou; o log da
+desconexão diz quantos chegaram fora de ordem.
 
 ---
 
@@ -250,6 +256,9 @@ no `packet_id`), erros de decodificação, heartbeats enviados e a taxa em Hz.
 Uma **sessão** é um bloco de pilotagem que você abre e fecha. O programa parte a
 telemetria em voltas sozinho (pelo campo `lap_count`) e você marca, volta a
 volta, quais entram no relatório — dando duplo clique na volta para alternar.
+O contador do jogo reinicia ao voltar do menu, e o mesmo número pode
+aparecer duas vezes: aí o nome traz a posição na sessão, "Volta 3 (13ª da
+sessão)".
 A volta de saída e a de entrada nos boxes entram como **parciais** e já ficam
 fora por padrão.
 
@@ -675,11 +684,12 @@ desvio padrão das suas voltas, e indica a melhor.
 | Voltas | número de voltas da prova (na prova por voltas) |
 | Duração (min) | a duração da prova por tempo, em minutos (aceita 45,5) |
 | Paradas obrigatórias | o mínimo que o regulamento obriga (0 se não há). **Quantas paradas fazer, a conta decide** — pelo ritmo de cada pneu, o consumo e o tempo de parada |
-| Tempo de cada parada | **tudo** que a parada custa contra uma volta sem parar: entrar, trocar, abastecer, sair |
+| Tempo de cada parada | **tudo** que a parada custa contra uma volta sem parar: entrar, trocar, abastecer, sair. Tem de ser maior que 0. Se as sessões têm parada, o quadro "Tempo de parada medido" mostra quanto cada uma custou e um botão põe o valor aqui |
 | ± variação da parada | o quanto uma parada varia da outra |
 | Tanque | o tanque do carro. Vem preenchido com a capacidade que o pacote informa (sessões gravadas a partir de 25/10/2026) |
 | Combustível inicial (L) | com quanto o carro **larga**, quando o evento fixa (1 a 100 L, até o tanque). Vazio = larga com o que o 1º stint precisa |
 | Consumo ×, Desgaste × | quanto a **prova** multiplica o que você mediu no **treino**. Treinou com os mesmos multiplicadores da prova: deixe 1 (ver abaixo) |
+| Consumo na prova (L/volta) | o consumo **da prova**, já com o multiplicador, para todos os pneus. Use quando o treino foi num modo sem consumo (o tanque não baixou — o programa avisa) ou quando você sabe o número. Vazio = o medido no treino × Consumo × |
 
 5. **Por pneu** (a tabela aparece com os pneus rotulados):
 
@@ -706,7 +716,9 @@ desvio padrão das suas voltas, e indica a melhor.
    confia no número. Pode ser negativo (vácuo).
 8. **Calcular estratégia.** Os campos aceitam vírgula decimal (33,4). O que
    você digitou fica guardado **por pista** e volta na próxima vez (sem
-   sessão aberta, fica guardado à parte e volta ao abrir o programa).
+   sessão aberta, fica guardado à parte e volta ao abrir o programa). Prova
+   longa com muitas paradas leva alguns segundos: a barra diz em que etapa a
+   conta está, e **Cancelar** a interrompe (o resultado anterior fica).
 
 Exemplo — 27 voltas, macio dura 14 e cai 0,3 s/volta a partir da 10ª,
 parada de 33,4 s, médio com ritmo constante e sem parar:
@@ -900,7 +912,9 @@ percorreu (a segunda é o que separa o traçado curto do longo que o contém). O
 | Medido | |
 |---|---|
 | sessões gravadas aqui (Road Atlanta, Autopolis ×2) | nota 1,000 no traçado certo, aceito |
-| os 85 traçados, cada um contra todos | 85 certos; 71 aceitos direto, 14 pedem confirmação (com/sem chicane, Spa/Spa 24h: diferem em poucos metros) |
+| os 85 traçados, cada um contra todos (com e sem ±3 m de ruído) | 85 certos; 82 aceitos direto, 3 pedem confirmação, nenhum aceito errado. Até a 0.14.0 eram 71 aceitos: com/sem chicane e Spa/Spa 24h diferem em poucos metros, e agora se separam pelo trecho que só uma tem |
+| as 5 sessões de Spa de 04/11 (gravadas como "Spa 24h") | as 4 de 3 voltas: traçado normal, aceito; a de 1 volta fica sem decisão — nunca 24h |
+| 30% ou 60% de uma volta (pedaço) | nunca aceito como outra pista: só decide sozinha uma volta que fecha. Até a 0.14.0, 30% de Suzuka era aceito como "East Course" |
 | os 36 que têm versão invertida, percorridos ao contrário | 36 viram a versão "Reverse" certa |
 
 Quando o reconhecimento é aceito (nota alta, folga sobre o segundo, sentido
@@ -999,15 +1013,20 @@ A borda final, ponto a ponto (a cada 2 m), na ordem:
 
 1. **medida** pelos seus pneus (borda de fora da zebra ou do asfalto);
 2. **linha da zebra** medida + a largura da zebra (medida na própria pista);
-3. **interpolada** entre medidas: sempre em buracos de até 10 m; até 60 m só
-   onde os pneus seguiram perto da borda (entre os ápices de um S, não);
-4. **levantamento importado** (ver abaixo), onde não há medida sua;
-5. **estimada**: logo além do pneu mais de fora de todas as voltas, sem
+3. **interpolada** entre medidas em buracos de até 10 m;
+4. **cercada pelos pneus**: um pneu no asfalto ou na zebra e outro logo fora
+   dela, a até 2,5 m um do outro — o carro montado na borda. A borda fica no
+   meio, com erro de no máximo metade do cerco;
+5. **levantamento importado** (ver abaixo), onde não há medida sua;
+6. **interpolada** em buracos de até 60 m, só onde os pneus seguiram perto da
+   borda (entre os ápices de um S, não);
+7. **estimada**: logo além do pneu mais de fora de todas as voltas, sem
    passar de onde um pneu já esteve fora. Não se inventa asfalto onde
    ninguém passou — cada sessão nova alarga a faixa.
 
-No desenho, a borda medida ou importada tem um traço claro; a estimada é só
-o contorno do asfalto. O relatório diz quanto de cada lado é medido.
+No desenho, a borda medida, cercada, interpolada ou importada tem um traço
+claro; a estimada é só o contorno do asfalto. O relatório diz quanto de cada
+lado é medido e quanto foi cercado pelos pneus.
 
 Medido nas cópias das sessões reais (27/10/2026): Road Atlanta, 2 sessões e
 42 voltas, borda medida em 13% e 8% da volta (esquerda/direita) e
@@ -1029,10 +1048,14 @@ Voltas de corrida tocam pouco a borda de fora, então existe o modo de
 captura **Mapear limites**:
 
 1. Em Sessão → Capturar, escolha **"Mapear limites"** e abra a sessão.
-2. Ande devagar (60 a 100 km/h) com as rodas da **esquerda** passando pela
-   borda — a linha entre asfalto e zebra e a borda de fora da zebra. Uma volta
-   assim, e outra com as rodas da **direita**. Mais devagar nas curvas
-   também serve; só abaixo de ~20 km/h os pneus deixam de marcar a borda.
+2. Ande devagar (60 a 100 km/h) com o carro **montado na borda da
+   esquerda**: as rodas da esquerda fora (na grama, ou além da zebra) e as da
+   direita dentro. Uma volta assim, e outra montado na borda da **direita**.
+   Onde o carro fica montado, a borda fica cercada entre os pneus; cada vez
+   que um pneu troca de piso, o ponto vira borda medida. Mais devagar nas
+   curvas também serve; só abaixo de ~20 km/h os pneus deixam de marcar.
+   Na sessão de Suzuka de 08/11/2026, o carro ficou montado em 70-74% das
+   voltas: 23% e 11% de borda medida, e mais 30% e 40% cercada.
 3. Encerre: o programa diz quanto de cada lado da volta ficou medido. As
    voltas dessa sessão ficam fora dos relatórios e da estratégia, e entram no
    mapa da pista.
@@ -1245,10 +1268,18 @@ tela; o monitor só no arquivo, a menos que você passe `--verboso`.
 
 ## Próximos passos possíveis
 
+O que falta é ajuda **durante** a corrida (detalhes e ordem em
+`ESTADO_DO_PROJETO.md`, seção 17):
+
+- Combustível ao vivo: voltas que o tanque aguenta e se dá para terminar
+- Delta ao vivo contra a melhor volta
 - Volta fantasma de referência sobreposta ao vivo, durante a pilotagem
+- Exportação para MoTeC i2
+- Avisos falados, estratégia acompanhada ao vivo, painel no celular
 - Faixa de dispersão de todas as voltas sobreposta à melhor
 - Biblioteca de voltas de referência com busca por carro/pista
-- Exportação para MoTeC i2
+- Ficha de acerto por sessão
+- Descoberta do console na rede, sem digitar o IP
 
 ---
 

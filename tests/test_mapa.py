@@ -337,6 +337,30 @@ class Gravacao(unittest.TestCase):
         finally:
             mapa.resumir_sessao = original
 
+    def test_mapa_montado_por_versao_antiga_e_remontado_uma_vez(self):
+        # mapa gravado antes da 0.15.0: sem "montagem" (= 1) e sem a borda
+        # cercada. Abrir uma sessão dele remonta sem refazer o resumo.
+        a = sessao_a()
+        mapa.contribuir(PISTA, a)
+        d = mapa.ler(PISTA)
+        d["mapa"].pop("montagem")
+        d["mapa"]["estat"].pop("montada_dir")
+        mapa._gravar(PISTA, d)
+        chamadas = []
+        original = mapa.resumir_sessao
+        mapa.resumir_sessao = lambda s: chamadas.append(s) or original(s)
+        try:
+            m = mapa.contribuir(PISTA, a)
+            self.assertEqual(m["montagem"], mapa.MONTAGEM)
+            self.assertIn("montada_dir", m["estat"])
+            self.assertEqual(mapa.ler(PISTA)["mapa"]["montagem"], mapa.MONTAGEM)
+            antes = os.path.getmtime(mapa.arquivo(PISTA))
+            mapa.contribuir(PISTA, a)                 # já na montagem atual
+            self.assertEqual(os.path.getmtime(mapa.arquivo(PISTA)), antes)
+            self.assertEqual(chamadas, [])            # resumo não foi refeito
+        finally:
+            mapa.resumir_sessao = original
+
     def test_corredor_para_o_desenho_e_remover(self):
         a, b = sessao_a(), sessao_b()
         mapa.contribuir(PISTA, a)
@@ -384,6 +408,38 @@ def _reabastece(v, litros=10.0):
     v.amostras = [a if i < meio else a[:ic] + (a[ic] + litros,) + a[ic + 1:]
                   for i, a in enumerate(v.amostras)]
     return v
+
+
+class BordaCercada(unittest.TestCase):
+    """0.15.0: carro montado na borda (pneus de um lado fora, do outro
+    dentro) cerca a borda entre os pneus — o que o "Mapear limites" mais
+    produz e que antes só virava estimativa."""
+
+    @staticmethod
+    def _mapa(desvio, hora):
+        voltas = [_volta(n, desvio) for n in range(1, 4)]
+        r = mapa.resumir_sessao(_sessao(voltas, hora))
+        return mapa.montar({"s": r}, pista=PISTA)
+
+    def test_montado_na_borda_de_fora_cerca_a_borda(self):
+        # centro do carro em cima da borda de fora: pneus esquerdos na grama
+        m = self._mapa(lambda th: R_OUT - R, 23)
+        e = m["estat"]
+        self.assertGreater(e["montada_esq"], 0.8)
+        self.assertEqual(e["montada_dir"], 0.0)
+        # a referência é a própria volta (a borda): a borda cercada fica nela
+        offs = sorted(abs(o) for o, f in zip(m["esq"], m["fonte_esq"]) if f == "B")
+        self.assertLess(offs[len(offs) // 2], 0.3)
+        self.assertIn("cercada pelos pneus", mapa.resumo_texto({"mapa": m}))
+
+    def test_longe_da_borda_nada_e_cercado(self):
+        m = self._mapa(por_fora(1), 1)
+        self.assertEqual((m["estat"]["montada_esq"], m["estat"]["montada_dir"]), (0.0, 0.0))
+
+    def test_medida_pela_troca_de_piso_continua_valendo(self):
+        # raspando a borda de fora num trecho: a troca de piso mede ali
+        m = self._mapa(raspando_fora(1), 2)
+        self.assertGreater(m["estat"]["medida_esq"], 0.0)
 
 
 class MapearLimites(unittest.TestCase):

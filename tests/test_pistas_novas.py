@@ -362,6 +362,16 @@ class AoEncerrarASessao(_Isolado):
         self.assertEqual(app.estado["pista"], SUGO)
         self.assertNotIn("SUGO", tracks.pistas_usuario())     # foi para removidas
 
+    def test_spa_com_o_campo_no_24h_pergunta(self):
+        # 0.15.0: as sessões de Spa de 04/11 eram do traçado normal com o
+        # campo em "Spa 24h"; o desempate pelo trecho próprio pega isso
+        self.respostas["Pista diferente"] = True
+        voltas = [_volta_de(_pontos_base("Circuit de Spa-Francorchamps", ruido=r),
+                            numero=i + 1) for i, r in enumerate((2.0, 5.0))]
+        app, s = self._encerrar("Spa 24h Layout", voltas)
+        self.assertEqual(self._titulos(), ["Pista diferente"])
+        self.assertEqual(s.pista, "Circuit de Spa-Francorchamps")
+
     def test_pista_da_base_certa_nao_pergunta_nada(self):
         voltas = [_volta_de(_pontos_base(ATLANTA, ruido=r), numero=i + 1)
                   for i, r in enumerate((2.0, 5.0))]

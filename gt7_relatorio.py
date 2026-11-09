@@ -92,12 +92,13 @@ def main() -> int:
              sessao.pneu or "pneu não informado"))
     print("%-16s %-11s %-10s %-10s %s" % ("VOLTA", "TEMPO", "DISTÂNCIA",
                                           "VEL. MÁX", "NO RELATÓRIO"))
+    ordens = an.ordens_se_repetem(sessao.voltas)
     for v in sessao.voltas:
         st = an.estatisticas_volta(v)
         if not st:
             continue
         marca = "sim" if v.incluida and not v.parcial else "não"
-        rot = "Volta %d%s" % (v.numero, " (parcial)" if v.parcial else "")
+        rot = an.nome_volta(v, ordens, maiuscula=True) + (" (parcial)" if v.parcial else "")
         print("%-16s %-11s %-10s %-10s %s"
               % (rot, st["tempo_str"], "%.0f m" % st["distancia_m"],
                  "%.1f km/h" % st["vel_max"], marca))

@@ -821,11 +821,14 @@ class App(tk.Tk):
         if self._mapeando:
             messagebox.showinfo(
                 "Mapear limites",
-                "Ande devagar (60 a 100 km/h) com as rodas da ESQUERDA passando "
-                "pela borda: primeiro a linha entre o asfalto e a zebra, depois "
-                "a borda de fora da zebra. Faça uma volta assim, e outra com as "
-                "rodas da DIREITA.\n\nCada vez que um pneu troca de piso "
-                "(asfalto, zebra, grama), o ponto vira borda medida. As voltas "
+                "Ande devagar (60 a 100 km/h) com o carro MONTADO na borda da "
+                "ESQUERDA: as rodas da esquerda fora (na grama, ou além da "
+                "zebra) e as da direita dentro. Faça uma volta assim, e outra "
+                "montado na borda da DIREITA.\n\nOnde o carro fica montado, a "
+                "borda fica cercada entre os pneus; cada vez que um pneu troca "
+                "de piso (asfalto, zebra, grama), o ponto vira borda medida. "
+                "Mais devagar nas curvas serve; abaixo de ~20 km/h os pneus "
+                "deixam de marcar. As voltas "
                 "desta sessão ficam fora dos relatórios e da estratégia; os "
                 "pontos se somam aos de outras sessões da mesma pista.")
         self.recorder = ses.SessionRecorder(self.var_pista.get().strip(), "",
@@ -1070,6 +1073,7 @@ class App(tk.Tk):
         if not self.sessao:
             return
         melhor = self.sessao.melhor_volta
+        ordens = an.ordens_se_repetem(self.sessao.voltas)
         for v in self.sessao.voltas:
             st = an.estatisticas_volta(v)
             if not st:
@@ -1080,7 +1084,8 @@ class App(tk.Tk):
             elif melhor and v is melhor:
                 tags.append("melhor")
             temps = " / ".join("%.0f" % st["temp_%s_med" % r] for r in an.RODAS)
-            rot = "Volta %d%s" % (v.numero, "  (parcial)" if v.parcial else "")
+            rot = (an.nome_volta(v, ordens, maiuscula=True)
+                   + ("  (parcial)" if v.parcial else ""))
             self.tree_voltas.insert(
                 "", "end", iid=str(id(v)), text=rot, tags=tags,
                 values=(st["tempo_str"], "%.0f m" % st["distancia_m"],
@@ -1088,6 +1093,19 @@ class App(tk.Tk):
                         st["amostras_fora"] or "-", temps,
                         v.rotulo_flags() or "-",
                         "sim" if v.incluida and not v.parcial else "não"))
+
+    # As abas que montam relatório. Cada uma é montada só quando está à
+    # vista: abrir uma sessão montava as três de uma vez, 1,5 a 2,8 s com as
+    # sessões reais, para mostrar uma (revisão de 09/11/2026).
+    _PAINEIS = ("Relatório", "Voltas", "Estratégia")
+
+    @property
+    def _paineis_sujos(self) -> bool:
+        return bool(getattr(self, "_sujos", None))
+
+    @_paineis_sujos.setter
+    def _paineis_sujos(self, valor: bool) -> None:
+        self._sujos = set(self._PAINEIS) if valor else set()
 
     def _atualizar_paineis(self):
         """Marca as abas de relatório para remontar quando forem abertas.
@@ -1109,17 +1127,25 @@ class App(tk.Tk):
             aba = self.nb.tab(self.nb.select(), "text")
         except Exception:
             return
-        if self._paineis_sujos and aba in ("Relatório", "Voltas", "Estratégia"):
+        if aba in getattr(self, "_sujos", ()):
             self._remontar_paineis()
 
     def _remontar_paineis(self):
-        self._paineis_sujos = False
+        """Monta a aba de relatório que está à vista, se ela está suja; as
+        outras continuam sujas até serem abertas."""
+        try:
+            aba = self.nb.tab(self.nb.select(), "text")
+        except Exception:
+            return
+        if aba not in getattr(self, "_sujos", ()):
+            return
+        self._sujos.discard(aba)
+        painel = {"Relatório": self.painel_sessao, "Voltas": self.painel_voltas,
+                  "Estratégia": self.painel_estr}[aba]
         self.configure(cursor="watch")
         self.update_idletasks()
         try:
-            self.painel_sessao.mostrar(self.sessao)
-            self.painel_voltas.mostrar(self.sessao)
-            self.painel_estr.mostrar(self.sessao)
+            painel.mostrar(self.sessao)
         except Exception as exc:
             self.lbl_status.configure(text="Erro ao montar o relatório: %s: %s"
                                            % (type(exc).__name__, exc))
@@ -1614,7 +1640,8 @@ class App(tk.Tk):
             resposta["v"] = valor
             jan.destroy()
 
-        nomes = ", ".join("V%d" % v.numero for v in selecionadas[:8])
+        ordens = an.ordens_se_repetem(self.sessao.voltas) if self.sessao else {}
+        nomes = ", ".join(an.nome_volta(v, ordens, curto=True) for v in selecionadas[:8])
         if len(selecionadas) > 8:
             nomes += "..."
         ttk.Button(jan, text="Volta(s) selecionada(s): %s" % nomes,
@@ -1845,7 +1872,8 @@ class App(tk.Tk):
         if v is None:
             return
         janela = tk.Toplevel(self)
-        janela.title("Anotação da volta %d" % v.numero)
+        janela.title("Anotação da %s"
+                     % an.nome_volta(v, an.ordens_se_repetem(self.sessao.voltas)))
         janela.configure(bg=BG)
         janela.geometry("520x150")
         ttk.Label(janela, text="O que aconteceu nesta volta?").pack(

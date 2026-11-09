@@ -430,6 +430,31 @@ def build_packet(carro: Carro, packet_id: int, ptype: str,
     return proto.encrypt(bytes(buf), ptype, iv1=random.getrandbits(32))
 
 
+# Mais pacotes por vez quando o envio atrasa. No Windows o relógio do
+# sistema anda de ~15,6 ms em ~15,6 ms: a um pacote por volta do laço, o
+# simulador não passava de ~64 pacotes por segundo, e --hz 600 (para rodar a
+# simulação 10x mais rápida em teste) dava os mesmos ~70.
+RAJADA_MAX = 50
+
+
+def _agenda(agora: float, proximo: float, periodo: float,
+            rajada_max: int = RAJADA_MAX):
+    """Quantos pacotes mandar agora e quando é o próximo envio.
+
+    Atrasado menos de 1 s: manda os que devia ter mandado (até `rajada_max`)
+    e segue o compasso. Mais de 1 s (cliente que sumiu e voltou, a espera do
+    primeiro heartbeat): recomeça do agora, com um pacote só — sem despejar
+    de uma vez o que não foi mandado.
+    """
+    atraso = agora - proximo
+    if atraso < 0:
+        return 0, proximo
+    if atraso > 1.0:
+        return 1, agora + periodo
+    n = min(rajada_max, int(atraso / periodo) + 1)
+    return n, proximo + n * periodo
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="Simulador de telemetria GT7")
     ap.add_argument("--type", default=None, choices=["A", "B", "~", "C"],
@@ -586,6 +611,11 @@ def main() -> int:
             try:
                 data, addr = sock.recvfrom(64)
                 if data:
+                    if client_ip is None:
+                        # o compasso começa quando o cliente aparece, não
+                        # quando o simulador abriu: sem isto, a espera pelo
+                        # primeiro heartbeat virava uma rajada de recuperação
+                        next_send = time.monotonic()
                     client_ip = addr[0]
                     ch = data[:1].decode("ascii", "replace")
                     if args.type is None and ch in proto.TYPE_TO_SIZE:
@@ -600,25 +630,26 @@ def main() -> int:
                 pass
 
             now = time.monotonic()
-            if client_ip and now - last_hb < 20.0 and now >= next_send:
-                packet_id += 1
-                pkt = build_packet(carro, packet_id, ptype,
-                                   sinais_teste=args.sinais_teste)
-                sock.sendto(pkt, (client_ip, args.dest_port))
-                next_send += period
-                if next_send < now:
-                    next_send = now + period
-                if packet_id % 600 == 0:
-                    estado = ""
-                    if carro.box_restante > 0:
-                        estado = "  [BOX]"
-                    elif carro.fora_restante > 0:
-                        estado = "  [FORA DA PISTA]"
-                    print("  volta %d | %5.1f km/h | pneus %s%s"
-                          % (carro.volta, carro.v * 3.6,
-                             " ".join("%.0f" % carro.temp[r]
-                                      for r in ("fl", "fr", "rl", "rr")),
-                             estado))
+            if client_ip and now - last_hb < 20.0:
+                n, next_send = _agenda(now, next_send, period)
+                for _ in range(n):
+                    packet_id += 1
+                    pkt = build_packet(carro, packet_id, ptype,
+                                       sinais_teste=args.sinais_teste)
+                    sock.sendto(pkt, (client_ip, args.dest_port))
+                    if packet_id % 600 == 0:
+                        estado = ""
+                        if carro.box_restante > 0:
+                            estado = "  [BOX]"
+                        elif carro.fora_restante > 0:
+                            estado = "  [FORA DA PISTA]"
+                        print("  volta %d | %5.1f km/h | pneus %s%s"
+                              % (carro.volta, carro.v * 3.6,
+                                 " ".join("%.0f" % carro.temp[r]
+                                          for r in ("fl", "fr", "rl", "rr")),
+                                 estado))
+                    if carro.encerrar:
+                        break
                 if carro.encerrar:
                     print("\n%d voltas concluídas." % carro.voltas_feitas)
                     break

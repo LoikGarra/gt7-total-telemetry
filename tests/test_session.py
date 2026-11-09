@@ -158,6 +158,34 @@ class Tanque(unittest.TestCase):
         con.close()
         self.assertEqual(ses.carregar(caminho).tanque_l, 0.0)
 
+class ArquivoEstragado(unittest.TestCase):
+    """0.15.0: abrir um arquivo que não é sessão falha, mas não deixa o
+    banco aberto (no Windows o arquivo ficava preso até fechar o programa)."""
+
+    def test_falha_e_solta_o_arquivo(self):
+        import sqlite3
+        import tempfile
+        pasta = tempfile.mkdtemp()
+        try:
+            ruins = []
+            caminho = os.path.join(pasta, "lixo.db")
+            with open(caminho, "wb") as fh:
+                fh.write(b"isto nao e sqlite" * 50)
+            ruins.append(caminho)
+            caminho = os.path.join(pasta, "sem_tabela.db")
+            con = sqlite3.connect(caminho)
+            con.execute("create table x(a)")
+            con.close()
+            ruins.append(caminho)
+            for caminho in ruins:
+                with self.assertRaises(Exception):
+                    ses.carregar(caminho)
+                os.remove(caminho)               # PermissionError se ficou preso
+                self.assertFalse(os.path.exists(caminho))
+        finally:
+            import shutil
+            shutil.rmtree(pasta, ignore_errors=True)
+
 
 if __name__ == "__main__":
     unittest.main()

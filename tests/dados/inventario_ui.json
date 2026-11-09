@@ -23,6 +23,7 @@
    "Analisar|cmd",
    "Atualizar lista|cmd",
    "Calcular estratégia|cmd",
+   "Cancelar|cmd",
    "Conectar|cmd",
    "Excluir todas|cmd",
    "Exportar pacote atual (JSON)|cmd",
@@ -44,6 +45,7 @@
    "−|cmd"
   ],
   "campos": [
+   "campo",
    "campo",
    "campo",
    "campo",
@@ -203,6 +205,7 @@
    "combustível",
    "combustível inicial (l):",
    "consistência",
+   "consumo na prova (l/volta):",
    "consumo ×:",
    "cor da linha:",
    "corrida",
@@ -514,6 +517,7 @@
    "Analisar|cmd",
    "Atualizar lista|cmd",
    "Calcular estratégia|cmd",
+   "Cancelar|cmd",
    "Conectar|cmd",
    "Excluir todas|cmd",
    "Exportar pacote atual (JSON)|cmd",
@@ -533,6 +537,7 @@
    "−|cmd"
   ],
   "campos": [
+   "campo",
    "campo",
    "campo",
    "campo",
@@ -603,6 +608,7 @@
    "categoria",
    "combustível",
    "combustível inicial (l):",
+   "consumo na prova (l/volta):",
    "consumo ×:",
    "cor da linha:",
    "corrida",

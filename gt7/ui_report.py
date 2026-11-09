@@ -195,9 +195,10 @@ class PainelSessao(Rolavel):
                      if ("incompleta" in v.flags or "largada" in v.flags)
                      and not v.incluida]
         if auto_fora:
+            ordens = an.ordens_se_repetem(sessao.voltas)
             self.nota("Fora do relatório automaticamente: "
-                      + "; ".join("volta %d (%s)"
-                                  % (v.numero,
+                      + "; ".join("%s (%s)"
+                                  % (an.nome_volta(v, ordens),
                                      "largada: começou parada ou no grid"
                                      if "largada" in v.flags else
                                      "sem tempo válido do jogo"
@@ -244,6 +245,7 @@ class PainelSessao(Rolavel):
 
         comp = an.estimar_composto(sessao)
         boxes = an.detectar_boxes(sessao)
+        ordens_b = an.ordens_se_repetem(sessao.voltas)
         if comp or boxes:
             linhas = []
             if comp and not stints:
@@ -253,8 +255,9 @@ class PainelSessao(Rolavel):
                               % (comp["g_lateral_p98"], comp["faixa"], aviso))
             if boxes:
                 linhas.append("Possíveis paradas nos boxes: "
-                              + "; ".join("volta %d (%s)"
-                                          % (b["volta"], ", ".join(b["sinais"]))
+                              + "; ".join("%s (%s)"
+                                          % (an.nome_volta(b["lap"], ordens_b),
+                                             ", ".join(b["sinais"]))
                                           for b in boxes[:4]))
             for t in linhas:
                 self.nota(t)
@@ -283,8 +286,9 @@ class PainelSessao(Rolavel):
                                 "linha, então a faixa mostrada é pouco mais que "
                                 "a largura do carro.")
             largura_txt += " " + limites.resumo(corr)
-        self.nota("Melhor volta (V%d) sobre os limites da pista.%s"
-                  % (melhor.numero, largura_txt))
+        self.nota("Melhor volta (%s) sobre os limites da pista.%s"
+                  % (an.nome_volta(melhor, an.ordens_se_repetem(sessao.voltas),
+                                   curto=True), largura_txt))
         fora = [(ref["pos_x"][i], ref["pos_z"][i]) for i in range(len(pontos))
                 if ref["off_track"][i] > 0.5]
         m1, m2 = self.grade_graficos([
@@ -338,12 +342,16 @@ class PainelSessao(Rolavel):
                               for r in an.RODAS)
             self.nota("Da primeira à última volta do relatório: " + tend)
             fx = evol["faixa"]
+            # números de volta repetidos: o eixo é a ordem na sessão
+            rot_x = "volta da sessão" if evol.get("ordem") else "volta"
+            fmt_v = ((lambda v: "%dª" % round(v)) if evol.get("ordem")
+                     else (lambda v: "V%d" % round(v)))
             gmax = tc.GraficoLinhas(self.corpo, titulo="Temperatura MÁXIMA por volta",
-                                    rot_x="volta", rot_y="°C", altura=230,
-                                    faixa_y=fx, fmt_x=lambda v: "V%d" % round(v))
+                                    rot_x=rot_x, rot_y="°C", altura=230,
+                                    faixa_y=fx, fmt_x=fmt_v)
             gmin = tc.GraficoLinhas(self.corpo, titulo="Temperatura MÍNIMA por volta",
-                                    rot_x="volta", rot_y="°C", altura=230,
-                                    faixa_y=fx, fmt_x=lambda v: "V%d" % round(v))
+                                    rot_x=rot_x, rot_y="°C", altura=230,
+                                    faixa_y=fx, fmt_x=fmt_v)
             self.grafico(gmax)
             self.grafico(gmin)
             gmax.plotar(evol["voltas"],
@@ -354,8 +362,8 @@ class PainelSessao(Rolavel):
                          for r in an.RODAS])
             gamp = tc.GraficoLinhas(
                 self.corpo, titulo="Amplitude dentro da volta (máx − mín)",
-                rot_x="volta", rot_y="°C", altura=200,
-                fmt_x=lambda v: "V%d" % round(v))
+                rot_x=rot_x, rot_y="°C", altura=200,
+                fmt_x=fmt_v)
             self.grafico(gamp)
             gamp.plotar(evol["voltas"],
                         [(an.RODA_LABEL[r], tc.CORES_RODA[r],
@@ -364,6 +372,7 @@ class PainelSessao(Rolavel):
         # ---- volta a volta ----
         self.titulo("Volta a volta")
         linhas = []
+        ordens = an.ordens_se_repetem(sessao.voltas)
         for v in sessao.voltas:
             st = an.estatisticas_volta(v)
             if not st:
@@ -373,7 +382,8 @@ class PainelSessao(Rolavel):
                 d = st["tempo_ms"] - resumo["melhor_ms"]
                 delta = "—" if d == 0 else "+" + tc.num(d / 1000, 3)
             linhas.append([
-                "V%d%s" % (v.numero, " (parcial)" if v.parcial else ""),
+                an.nome_volta(v, ordens, curto=True)
+                + (" (parcial)" if v.parcial else ""),
                 st["tempo_str"], delta, tc.num(st["vel_max"]),
                 tc.num(st["vel_media"]), tc.num(st["acel_cheio_pct"], 0) + "%",
                 tc.num(st["freio_pct"], 0) + "%", str(st["amostras_fora"] or "—"),
@@ -579,8 +589,9 @@ class PainelVoltas(ttk.Frame):
             ttk.Label(self.area.corpo, foreground=MUTED,
                       text="Nenhuma volta carregada.").pack(anchor="w", pady=20)
             return
-        rotulos = ["V%d — %s%s" % (v.numero, v.tempo_str(),
-                                   "  (parcial)" if v.parcial else "")
+        ordens = an.ordens_se_repetem(sessao.voltas)
+        rotulos = ["%s — %s%s" % (an.nome_volta(v, ordens, curto=True),
+                                  v.tempo_str(), "  (parcial)" if v.parcial else "")
                    for v in self._voltas]
         self.cb.configure(values=rotulos)
         melhor = sessao.melhor_volta
@@ -601,8 +612,10 @@ class PainelVoltas(ttk.Frame):
         melhor = self.sessao.melhor_volta if self.sessao else None
         if melhor and melhor is not v and melhor.duracao_ms > 0:
             d = (v.duracao_ms - melhor.duracao_ms) / 1000.0
-            self.lbl.configure(text="%+.3f s em relação à melhor volta (V%d)"
-                                    % (d, melhor.numero))
+            self.lbl.configure(text="%+.3f s em relação à melhor volta (%s)"
+                                    % (d, an.nome_volta(
+                                        melhor, an.ordens_se_repetem(self.sessao.voltas),
+                                        curto=True)))
         else:
             self.lbl.configure(text="esta é a melhor volta da sessão"
                                     if melhor is v else "")
@@ -876,10 +889,10 @@ class PainelComparar(ttk.Frame):
         return self._cache[caminho]
 
     @staticmethod
-    def _rot_volta(v) -> str:
+    def _rot_volta(v, ordens=None) -> str:
         marca = (" [%s]" % v.rotulo_flags()) if v.flags else ""
-        return "V%d — %s%s%s" % (v.numero, v.tempo_str(),
-                                 "  (parcial)" if v.parcial else "", marca)
+        return "%s — %s%s%s" % (an.nome_volta(v, ordens, curto=True), v.tempo_str(),
+                                "  (parcial)" if v.parcial else "", marca)
 
     def _sessao_a(self):
         i = self.cb_sa.current()
@@ -887,7 +900,8 @@ class PainelComparar(ttk.Frame):
             return
         self.sA = self._obter(self._itens[i]["caminho"])
         self._voltas_a = [v for v in self.sA.voltas if v.amostras]
-        self.cb_va.configure(values=[self._rot_volta(v) for v in self._voltas_a])
+        ordens = an.ordens_se_repetem(self.sA.voltas)
+        self.cb_va.configure(values=[self._rot_volta(v, ordens) for v in self._voltas_a])
         melhor = self.sA.melhor_volta
         self.cb_va.current(self._voltas_a.index(melhor)
                            if melhor in self._voltas_a else 0)
@@ -917,7 +931,8 @@ class PainelComparar(ttk.Frame):
             return
         self.sB = self._obter(self._itens_b[i]["caminho"])
         self._voltas_b = [v for v in self.sB.voltas if v.amostras]
-        self.cb_vb.configure(values=[self._rot_volta(v) for v in self._voltas_b])
+        ordens = an.ordens_se_repetem(self.sB.voltas)
+        self.cb_vb.configure(values=[self._rot_volta(v, ordens) for v in self._voltas_b])
         # se for a mesma sessão, sugere a segunda melhor volta
         alvo = self.sB.melhor_volta
         if self.sB is self.sA and self.cb_va.current() >= 0:
@@ -1026,9 +1041,11 @@ class PainelComparar(ttk.Frame):
         cab = ttk.Frame(self.area.corpo)
         cab.pack(fill="x", pady=(2, 6))
         ttk.Label(cab, font=tema.ft(14),
-                  text="A: V%d %s  ×  B: V%d %s   (%+.3f s)"
-                       % (vA.numero, vA.tempo_str(), vB.numero, vB.tempo_str(),
-                          dif)).pack(anchor="w")
+                  text="A: %s %s  ×  B: %s %s   (%+.3f s)"
+                       % (an.nome_volta(vA, an.ordens_se_repetem(self.sA.voltas), curto=True),
+                          vA.tempo_str(),
+                          an.nome_volta(vB, an.ordens_se_repetem(self.sB.voltas), curto=True),
+                          vB.tempo_str(), dif)).pack(anchor="w")
         origem = "mesma sessão" if self.sA is self.sB else "sessões diferentes"
         marcas = []
         if vA.flags:
@@ -1408,6 +1425,8 @@ class PainelEstrategia(ttk.Frame):
         self.var_comb_ini = tk.StringVar(value="")
         self.var_mcons = tk.StringVar(value="1")
         self.var_mdesg = tk.StringVar(value="1")
+        # vazio = o medido no treino × o multiplicador (0.15.0)
+        self.var_cons_prova = tk.StringVar(value="")
         campos = [
             ("Prova por", self.var_tipo, 0),
             ("Voltas", self.var_voltas, 5),
@@ -1419,6 +1438,7 @@ class PainelEstrategia(ttk.Frame):
             ("Combustível inicial (L)", self.var_comb_ini, 5),
             ("Consumo ×", self.var_mcons, 5),
             ("Desgaste ×", self.var_mdesg, 5),
+            ("Consumo na prova (L/volta)", self.var_cons_prova, 5),
         ]
         entradas = {}
         for i, (rot, var, larg) in enumerate(campos):
@@ -1437,8 +1457,8 @@ class PainelEstrategia(ttk.Frame):
         self.ent_duracao = entradas["Duração (min)"]
         self.lbl_prova = ttk.Label(prova, foreground=MUTED, text="",
                                    wraplength=1150, justify="left")
-        self.lbl_prova.grid(row=2, column=0, columnspan=10, sticky="w", padx=8,
-                            pady=(0, 2))
+        self.lbl_prova.grid(row=(len(campos) + 4) // 5, column=0, columnspan=10,
+                            sticky="w", padx=8, pady=(0, 2))
         self._tipo_mudou()
 
         meio = ttk.Frame(self)
@@ -1472,6 +1492,12 @@ class PainelEstrategia(ttk.Frame):
         self.btn_calc = ttk.Button(barra, text="Calcular estratégia",
                                    command=self._calcular)
         self.btn_calc.pack(side="left")
+        # para o cálculo no meio (0.15.0): prova longa com muitas paradas
+        # pode levar dezenas de segundos
+        self.btn_cancelar = ttk.Button(barra, text="Cancelar",
+                                       command=self._cancelar_calculo,
+                                       state="disabled")
+        self.btn_cancelar.pack(side="left", padx=(6, 0))
         ttk.Button(barra, text="Sessões de treino...",
                    command=self._escolher_sessoes).pack(side="left", padx=(8, 0))
         self.lbl_sessoes = ttk.Label(barra, foreground=MUTED, text="")
@@ -1535,7 +1561,10 @@ class PainelEstrategia(ttk.Frame):
                 "o carro larga, se o evento fixa; vazio = com o que o 1º stint "
                 "precisa. Consumo × e Desgaste ×: quanto a prova multiplica o "
                 "que você mediu no treino — treinou com os mesmos "
-                "multiplicadores da prova, deixe 1.")
+                "multiplicadores da prova, deixe 1. Consumo na prova: o "
+                "consumo da prova, já como na prova; preenchido, vale no lugar "
+                "do medido no treino (use quando o treino não gastou "
+                "combustível).")
         if tempo:
             nota += ("  Por tempo: a prova acaba na primeira passagem pela linha "
                      "depois que o tempo zera; quantas voltas cabem sai da conta.")
@@ -1560,6 +1589,7 @@ class PainelEstrategia(ttk.Frame):
             "tanque": self.var_tanque.get(), "consumo": self.var_mcons.get(),
             "desgaste": self.var_mdesg.get(),
             "combustivel_inicial": self.var_comb_ini.get(),
+            "consumo_prova": self.var_cons_prova.get(),
             "manuais": [{"pneu": m["pneu"].get(), "tempo": m["tempo"].get(),
                          "consumo": m["consumo"].get()} for m in self._manuais],
             "pneus": {nome: {"obrigatorio": bool(v["obrig"].get()),
@@ -1586,7 +1616,8 @@ class PainelEstrategia(ttk.Frame):
                            ("tanque", self.var_tanque),
                            ("consumo", self.var_mcons),
                            ("desgaste", self.var_mdesg),
-                           ("combustivel_inicial", self.var_comb_ini)):
+                           ("combustivel_inicial", self.var_comb_ini),
+                           ("consumo_prova", self.var_cons_prova)):
             if chave in d:
                 var.set(str(d[chave]))
         # como os tempos extras: os pneus digitados são desta pista
@@ -1720,6 +1751,7 @@ class PainelEstrategia(ttk.Frame):
         self._desenhar_pneus()
         if self.sessao is not None:
             self._desenhar_diagnostico(sessoes)
+            self._desenhar_paradas_medidas(sessoes)
         for a in self._avisos_manuais:
             self.area.nota("⚠ " + a)
         if self.sessao is None and not self._modelos:
@@ -1992,6 +2024,16 @@ class PainelEstrategia(ttk.Frame):
                 nome, valor, _MODO_DO_ROTULO.get(e["modo"].get(), "prova"),
                 abs(_numero(e["desvio"].get(), nome + " (±)"))))
         tanque = _numero(self.var_tanque.get(), "Tanque") or 100.0
+        # Parada de graça não existe, e com ela a conta sobe até 30 paradas
+        # e leva mais de um minuto (revisão de 09/11/2026).
+        perda_pit = _numero(self.var_parada.get(), "Tempo de cada parada")
+        if perda_pit <= 0:
+            raise ValueError("Tempo de cada parada (s): precisa ser maior que "
+                             "zero — é tudo que a parada custa contra uma volta "
+                             "sem parar (entrar, trocar, abastecer, sair)")
+        consumo_prova = _numero(self.var_cons_prova.get(), "Consumo na prova (L/volta)")
+        if consumo_prova < 0:
+            raise ValueError("Consumo na prova (L/volta): não pode ser negativo")
         # vazio = larga com o que o 1º stint precisa (como antes da 0.14.0)
         inicial = None
         if self.var_comb_ini.get().strip():
@@ -2010,10 +2052,11 @@ class PainelEstrategia(ttk.Frame):
                                 inteiro=True),
             compostos_disponiveis=sorted(self._modelos),
             compostos_obrigatorios=sorted(obrig),
-            perda_pit_s=_numero(self.var_parada.get(), "Tempo de cada parada"),
+            perda_pit_s=perda_pit,
             variacao_pit_s=abs(_numero(self.var_var_parada.get(),
                                        "Variação da parada")),
             tanque_l=tanque, combustivel_inicial_l=inicial,
+            consumo_prova_l=consumo_prova or None,
             mult_consumo=_numero(self.var_mcons.get(), "Consumo ×") or 1.0,
             mult_desgaste=_numero(self.var_mdesg.get(), "Desgaste ×") or 1.0,
             vida_pneu=vida, queda_pneu=queda, extras=extras)
@@ -2021,6 +2064,40 @@ class PainelEstrategia(ttk.Frame):
     # ------------------------------------------------------------------
     # desenho
     # ------------------------------------------------------------------
+    def _desenhar_paradas_medidas(self, sessoes) -> None:
+        """O tempo que as paradas das sessões custaram de verdade, com um
+        botão que o põe no campo "Tempo de cada parada" (0.15.0)."""
+        medidas = []
+        for s in sessoes:
+            try:
+                medidas += [dict(m, sessao=s) for m in an.medir_paradas(s)]
+            except Exception:
+                _reg.exception("falha ao medir as paradas de %s",
+                               getattr(s, "caminho", "?"))
+        if not medidas:
+            return
+        valores = sorted(m["perda_s"] for m in medidas)
+        sugestao = valores[len(valores) // 2]
+        self.area.titulo("Tempo de parada medido")
+        for m in medidas:
+            ordens = an.ordens_se_repetem(m["sessao"].voltas)
+            # "voltas 6 e 7": o nome sem a palavra "volta" na frente
+            voltas = ("voltas %s e %s" % (an.nome_volta(m["lap_entrada"], ordens)[len("volta "):],
+                                          an.nome_volta(m["lap"], ordens)[len("volta "):])
+                      if m["lap_entrada"] is not None
+                      else an.nome_volta(m["lap"], ordens))
+            contas = " + ".join(an.ms_para_str(t * 1000) for t in m["tempos_s"])
+            data = getattr(m["sessao"], "criada_em", None)
+            self.area.nota("%s s — %s (%s − %d × %s, a volta típica)%s"
+                           % (tc.num(m["perda_s"], 1), voltas, contas,
+                              len(m["tempos_s"]), an.ms_para_str(m["tipica_s"] * 1000),
+                              ", sessão de %s" % data.strftime("%d/%m %H:%M")
+                              if data else ""))
+        texto = ("%.1f" % sugestao).replace(".", ",")
+        ttk.Button(self.area.corpo, text="Usar %s s em \"Tempo de cada parada\"" % texto,
+                   command=lambda: self.var_parada.set(texto)).pack(
+            anchor="w", pady=(2, 6))
+
     def _desenhar_diagnostico(self, sessoes):
         """O que o treino já cobre e o que falta rodar.
 
@@ -2142,18 +2219,40 @@ class PainelEstrategia(ttk.Frame):
         self._guardar()
         modelos = dict(self._modelos)
         self._calculando = True
+        self._cancelar = False
         self.btn_calc.configure(state="disabled")
-        self.lbl.configure(text="calculando (Monte Carlo)...", foreground=MUTED)
+        self.btn_cancelar.configure(state="normal")
+        self.lbl.configure(text="calculando...", foreground=MUTED)
 
         def trabalho():
             try:
-                res = est.avaliar(corrida, modelos, finalistas=8, n_mc=3000)
+                res = est.avaliar(corrida, modelos, finalistas=8, n_mc=3000,
+                                  aviso=self._aviso_do_calculo)
+            except est.Cancelado:
+                res = {"cancelado": True}
             except Exception as exc:          # vai para o log pelo hook do Tk
                 _reg.exception("falha no cálculo da estratégia")
                 res = {"erro": "%s: %s" % (type(exc).__name__, exc)}
             self.after(0, lambda: self._mostrar_resultado(res, corrida))
 
         threading.Thread(target=trabalho, daemon=True).start()
+
+    def _aviso_do_calculo(self, texto: str) -> bool:
+        """Chamado pela conta (na thread dela) a cada etapa: mostra a etapa
+        e devolve False se o piloto cancelou."""
+        if not getattr(self, "_cancelar", False):
+            try:
+                self.after(0, lambda: self._calculando and self.lbl.configure(
+                    text="calculando — %s..." % texto, foreground=MUTED))
+            except RuntimeError:
+                pass                          # janela fechando
+        return not getattr(self, "_cancelar", False)
+
+    def _cancelar_calculo(self) -> None:
+        if self._calculando:
+            self._cancelar = True
+            self.btn_cancelar.configure(state="disabled")
+            self.lbl.configure(text="cancelando...", foreground=MUTED)
 
     def calcular_agora(self) -> Dict[str, Any]:
         """Mesmo cálculo, sem thread — para teste e uso por script."""
@@ -2167,6 +2266,11 @@ class PainelEstrategia(ttk.Frame):
     def _mostrar_resultado(self, res: Dict[str, Any], corrida: est.Corrida):
         self._calculando = False
         self.btn_calc.configure(state="normal")
+        self.btn_cancelar.configure(state="disabled")
+        if res.get("cancelado"):
+            # o que estava na tela fica: cancelar não apaga o resultado anterior
+            self.lbl.configure(text="cálculo cancelado", foreground=MUTED)
+            return
         self.lbl.configure(text="", foreground=MUTED)
         self._ultimo = res
         self.area.limpar()

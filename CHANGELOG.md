@@ -12,6 +12,156 @@ etiqueta `vX.Y.Z` com o resumo dela (`git tag -n9` lista todas).
 
 ---
 
+## 0.15.0 — 09/11/2026 — Correções da revisão geral
+
+A revisão geral de 09/11/2026 rodou o programa inteiro contra as 36 sessões
+gravadas (por cópia), o simulador ponta a ponta, o monitor ao vivo, a
+interface com as maiores sessões e testes de robustez — sem mudar nada. Não
+achou falha que trave, perca dado ou estrague sessão; achou 4 problemas que
+afetam dados ou contas, um ponto fraco no "Mapear limites" e detalhes
+menores. Esta versão corrige todos. Cada correção foi feita numa cópia
+isolada do projeto (git worktree), testada sozinha — inclusive conferindo
+que o teste novo FALHA no código antigo —, aplicada, e a bateria inteira
+rodada de novo nos dois Pythons antes da seguinte. Bateria: 297 → 368 testes
+(7 deles com as sessões reais, pulados sem `sessoes/`). Inventário da
+interface regravado: entraram o botão Cancelar e o campo "Consumo na prova";
+nada saiu.
+
+**Spa e Spa 24h, Monza com e sem chicane** (`tracks._desempatar_variantes`).
+As sessões de Spa de 04/11 estão gravadas como "Spa 24h Layout", mas ~13%
+dos pontos de cada uma caem em trechos que só o traçado normal tem, e
+nenhum em trecho só do 24h. A nota não separa as duas variantes — diferem
+menos que a grade de 16 m na maior parte da volta. O desempate olha o trecho
+PRÓPRIO de cada uma (células a mais de uma célula de qualquer célula da
+outra): uma volta inteira de uma variante passa por todo o traçado dela.
+Percorreu o trecho próprio de A e não o de B: é A. Em dúvida, não decide (a
+pergunta continua). Vale também na conferência do campo Pista ao encerrar a
+sessão. As 4 sessões de Spa com 3 voltas saem "Circuit de Spa-Francorchamps";
+a de 1 volta fica sem decisão — nunca 24h. **O nome gravado nelas não muda
+sozinho**: corrigir o campo Pista dessas sessões tira a mistura do mapa de
+Spa (uma delas foi recusada por estar 7% fora das outras).
+
+**Pedaço de volta não decide a pista** (`tracks._fecha`). 30% de uma volta
+de Suzuka cabia inteiro no "Suzuka Circuit East Course" e era aceito, nas 8
+sessões. Agora só decide sozinha uma volta que fecha (termina a até 60 m, ou
+3% do que andou, de onde começou); só com pedaços, o motivo diz "nenhuma
+volta fecha" e a pergunta continua. Os 85 traçados, cada um contra todos,
+com e sem ±3 m de ruído: 170 de 170 certos, 164 aceitos direto, nenhum
+aceito errado (até a 0.14.0, 71 dos 85 aceitos).
+
+**Treino sem consumo de combustível** (`Corrida.consumo_prova_l`, campo
+"Consumo na prova (L/volta)"). Nos treinos de Suzuka, Spa e Yas Marina
+(03-04/11) o tanque ficou em 100 L do começo ao fim — modo sem consumo. A
+estratégia contava com tanque infinito e só dizia "cargas parecidas
+(correlação 0.000)". Agora: aviso claro de que o treino não gastou
+combustível (e nota quando o tanque não variou entre stints), e o piloto
+pode informar o consumo da prova, que vale para todos os pneus no lugar do
+medido × multiplicador (o multiplicador não se aplica a ele: já é o da
+prova). Toda conta de combustível passa por `_consumo()`.
+
+**Desgaste falso por voltas ruins em sequência** (`estrategia._voltas_atipicas`).
+O filtro pegava só pico isolado. No treino de Road Atlanta de 25/10, 88,2 e
+89,5 s seguidas (ritmo 86,6, voltou a 87,3 depois) viravam "degradação" de
++0,18 s/volta. Regra nova: a volta que fica acima do melhor ritmo ANTES dela
+e também do melhor DEPOIS dela (por mais de metade do limite, 1% da volta)
+é incidente — pneu caindo, esquentando ou tanque esvaziando nunca ficam
+acima dos dois lados ao mesmo tempo. **Atenção ao número fora da amostra**:
+o modelo do treino de 25/10 prevendo a corrida de 26/10 errava −0,14% no
+total antes e erra +0,58% agora (24 voltas limpas, RMSE 0,98 s). Não é
+piora do modelo: a degradação falsa compensava, por coincidência, a corrida
+ter sido um pouco mais lenta que o treino. O modelo novo descreve melhor o
+pneu (o 1º stint da corrida saía 0,3 s/volta mais lento que o previsto, e o
+2º até 1,5 s mais rápido no fim, com a degradação falsa).
+
+**"Mapear limites": borda cercada pelos pneus** (`mapa`, fonte "B"). A sessão
+real de Suzuka de 08/11 foi feita do jeito certo, mas mediu só 23% e 11% da
+borda: o carro ficou montado na borda em 70-74% das voltas, e só a troca de
+piso de cada pneu virava medida. Agora, um pneu na faixa (asfalto ou zebra)
+e outro fora dela, a até 2,5 m um do outro, cercam a borda: ela fica no
+meio, com erro de no máximo metade do cerco. Essa sessão sozinha passa a
+ter mais 30% e 40% de borda cercada. Vale mais que o levantamento importado
+e que a interpolação longa; aparece nos mapas (tela e HTML) como as outras
+bordas, e o resumo do mapa diz quanto foi cercado. A instrução do diálogo
+mudou de "cruze a borda" para "ande MONTADO na borda".
+
+O resumo de cada sessão não mudou (`mapa.VERSAO` fica 1): a borda cercada
+sai da faixa e do limite de fora que ele já guarda. Mudou a montagem, e o
+mapa gravado guarda a borda montada — o de Suzuka só a ganharia com
+"Recalcular" ou com uma sessão nova. Daí `mapa.MONTAGEM` (= 2, gravado no
+mapa): ao abrir ou encerrar uma sessão da pista, o mapa montado por versão
+anterior é remontado uma vez, sem refazer os resumos. No mapa real de Suzuka
+(cópia): 1,1 s, e ele ganha 27% e 38% de borda cercada.
+
+**Tempo de parada medido** (`analysis.medir_paradas`, quadro na aba
+Estratégia). Custo de cada parada = a volta da parada (e a de entrada, se o
+pit lane começa antes da linha) menos o mesmo número de voltas típicas (a
+mediana das limpas). Corrida de 26/10: 1:29.096 + 1:58.370 − 2 × 1:27.0 ≈
+33,4 s — o que o piloto usava de cabeça. Um botão põe a mediana das paradas
+medidas no campo "Tempo de cada parada". Voltas de "Mapear limites" não
+contam; custo fora de 5 a 180 s fica de fora.
+
+**Estratégia: parada de 0 s, progresso e Cancelar.** Com "Tempo de cada
+parada" 0 a conta subia até 30 paradas e levava 60-70 s, sem aviso nem
+saída. Agora 0 é recusado com mensagem; a conta mostra a etapa
+("calculando — enumerando...") e tem botão Cancelar (`estrategia.Cancelado`,
+callback `aviso`). Cancelar não apaga o resultado que estava na tela.
+
+**Interface mais leve.** Abrir uma sessão montava Relatório, Voltas e
+Estratégia de uma vez (1,5 a 2,8 s com as sessões reais); agora cada aba é
+montada quando fica à vista (`App._sujos`). O diagrama G-G desenhava ~1200
+círculos por volta, a maioria uns sobre os outros; ponto a menos de 2 px de
+um já desenhado não vira item do canvas. Escolher uma volta na aba Voltas
+(corrida de 26/10): 822 → 538 ms.
+
+**Números de volta repetidos** (`analysis.ordens_se_repetem`, `nome_volta`).
+O `lap_count` reinicia ao voltar do menu, e a mesma sessão pode ter quatro
+"volta 1". Alguns lugares identificavam a volta pelo número: a média
+térmica por ponto trocava uma volta pela outra, uma parada na volta 7 cortava
+o stint também na outra volta 7, o relatório HTML marcava como melhor todas
+as voltas com o número da melhor, e a lista mostrava nomes iguais. Agora é
+pela volta em si; o nome ganha a posição na sessão só onde o número se repete
+("Volta 3 (13ª da sessão)", "V3 (13ª)") — quase toda sessão real tem duas
+"volta 0" parciais, e só elas ganham. Os gráficos volta a volta usam a
+posição no eixo quando os números se repetem entre as voltas desenhadas.
+Nas 27 sessões reais, nenhum stint mudou e nenhuma volta incluída repete
+número: os erros de dado estavam latentes; o que se via eram os nomes.
+
+**Menores.**
+- `session.carregar` fecha o banco mesmo quando a leitura falha: no Windows,
+  o arquivo estragado ficava preso (não dava para apagar nem mover).
+- A volta da parada da corrida de 26/10 está gravada como "largada" (defeito
+  da 0.5.0, corrigido na 0.5.1, mas a marcação ficou no arquivo). Ao abrir,
+  `consertar_largadas_antigas` troca por "box" a "largada" de volta que não
+  é a 1 e que o detector vê como parada — só na memória.
+- Cliente: pacote atrasado ou repetido (até 120 ids atrás do último) é
+  descartado e contado em "fora de ordem". Antes ia para o gravador e o
+  contador de perdidos contava 2 perdas que não existiram.
+- Simulador: no Windows o relógio anda de ~15,6 ms em ~15,6 ms e o envio não
+  passava de ~64 pacotes/s, nem com `--hz 600`. Agora manda em rajada o que
+  atrasou (até 50 por vez; atraso de mais de 1 s recomeça sem despejar):
+  600/s medidos.
+- Código sem uso removido: `analysis.delta_str`, `analysis.pontos_por_distancia`,
+  `estrategia.plano_de_treino`, `report._novo_id`.
+
+**Testes trazidos da revisão.** `tests/test_robustez.py` (sintético, roda
+sempre): protocolo contra lixo e pacote truncado (só `DecodeError`), Salsa20
+próprio igual ao pycryptodome, gravador com pacotes embaralhados e
+duplicados (mesmas voltas que em ordem) e com pausa, teleporte e contador
+reiniciando, ida e volta do banco com acentos, importar duas vezes, análises
+com volta vazia/1 amostra/parada/NaN, 60 provas sorteadas com as regras
+conferidas no resultado, e "parada mais cara nunca pede mais paradas".
+`tests/test_sessoes_reais.py` copia as sessões reais para pasta temporária
+(pulado sem `sessoes/`; `GT7_SESSOES_REAIS` aponta outra pasta): treino de
+25/10 prevendo a corrida de 26/10 (erro médio < 1,5%, RMSE < 1,5 s), stints
+e parada medida (33,4 s) da corrida, reconhecimento de uma sessão por pista,
+Spa normal, volta cortada nunca vira outra pista, mapa de Suzuka igual em
+qualquer ordem e a borda cercada da sessão de mapear. No código de antes da
+revisão, 6 dos 17 falham: Spa saía 24h, a volta de Suzuka cortada a 30% era
+aceita como outra pista, e o resto é o que não existia (parada medida, borda
+cercada).
+
+---
+
 ## 0.14.0 — 09/11/2026 — Pneu digitado e combustível inicial na estratégia
 
 Três pedidos do piloto: digitar o pneu e o tempo de volta à mão; considerar

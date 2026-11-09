@@ -72,14 +72,6 @@ def _interp(rampa: Sequence[str], t: float) -> str:
 # ---------------------------------------------------------------------------
 # gráficos SVG
 # ---------------------------------------------------------------------------
-_ID = [0]
-
-
-def _novo_id() -> str:
-    _ID[0] += 1
-    return "g%d" % _ID[0]
-
-
 def _escala(v0: float, v1: float, p0: float, p1: float):
     if v1 == v0:
         v1 = v0 + 1
@@ -231,7 +223,7 @@ def grafico_mapa(titulo: str, subtitulo: str,
             f = fontes.get(chave) or ""
             trecho: List[Tuple[float, float]] = []
             for i, q in enumerate(corredor[chave]):
-                if i < len(f) and f[i] in "MLCI":
+                if i < len(f) and f[i] in "MLCIB":
                     trecho.append(T(q))
                     continue
                 if len(trecho) >= 2:
@@ -425,7 +417,10 @@ def _tile(rotulo: str, valor: str, unidade: str = "") -> str:
 
 
 def _tabela_voltas(sessao: Session, resumo: Dict[str, Any]) -> str:
-    melhor = resumo.get("melhor_numero")
+    # a volta em si: pelo número, com o contador reiniciado, duas voltas
+    # saíam marcadas como a melhor (0.15.0)
+    melhor = sessao.melhor_volta
+    ordens = an.ordens_se_repetem(sessao.voltas)
     cab = ("Volta", "Tempo", "Delta", "Vel. máx", "Vel. média", "Acel. cheio",
            "Freio", "Fora", "T DE", "T DD", "T TE", "T TD", "No relatório")
     linhas = []
@@ -436,13 +431,13 @@ def _tabela_voltas(sessao: Session, resumo: Dict[str, Any]) -> str:
         cls = []
         if not v.incluida or v.parcial:
             cls.append("fora")
-        if v.numero == melhor and v.incluida:
+        if v is melhor and v.incluida:
             cls.append("melhor")
         delta = ""
         if v.incluida and not v.parcial and resumo.get("melhor_ms") and st["tempo_ms"] > 0:
             d = st["tempo_ms"] - resumo["melhor_ms"]
             delta = "—" if d == 0 else ("+" + n(d / 1000.0, 3))
-        rot = "Volta %d%s" % (v.numero, " (parcial)" if v.parcial else "")
+        rot = an.nome_volta(v, ordens, maiuscula=True) + (" (parcial)" if v.parcial else "")
         estado = ('<span class="tag on">sim</span>' if v.incluida and not v.parcial
                   else '<span class="tag off">não</span>')
         linhas.append(
@@ -513,13 +508,14 @@ def gerar(sessao: Session, caminho: Optional[str] = None) -> str:
     tempos = [(v, an.estatisticas_volta(v)) for v in sessao.voltas_incluidas]
     tempos = [(v, s) for v, s in tempos if s and s["tempo_ms"] > 0]
     if len(tempos) > 1:
-        cores = [BOM if v.numero == resumo["melhor_numero"] else SERIE[0]
+        ordens = an.ordens_se_repetem(sessao.voltas)
+        cores = [BOM if v is sessao.melhor_volta else SERIE[0]
                  for v, _ in tempos]
         a(grafico_barras(
             "Diferença para a melhor volta",
             "Só as voltas marcadas para o relatório. Verde = melhor volta "
             "(referência em zero); barras maiores = voltas mais lentas.",
-            ["V%d" % v.numero for v, _ in tempos],
+            [an.nome_volta(v, ordens, curto=True) for v, _ in tempos],
             [(s["tempo_ms"] - resumo["melhor_ms"]) / 1000.0 for _, s in tempos],
             cores, " s", casas=3))
 
@@ -539,9 +535,10 @@ def gerar(sessao: Session, caminho: Optional[str] = None) -> str:
     texto_mapa = " Por baixo: " + mapa.resumo_texto(corr) if corr else ""
     a('<div class="grid2">')
     a(grafico_mapa("Velocidade no traçado",
-                   "Melhor volta (V%d). Em cinza, todas as voltas do relatório — "
+                   "Melhor volta (%s). Em cinza, todas as voltas do relatório — "
                    "a faixa mostra a largura de pista que você usou.%s"
-                   % (melhor.numero, texto_mapa),
+                   % (an.nome_volta(melhor, an.ordens_se_repetem(sessao.voltas),
+                                    curto=True), texto_mapa),
                    pontos, ref["speed_kmh"], RAMPA_SEQ, " km/h", 0,
                    fundo=fundo, marcas_fora=fora, corredor=corr))
     a(grafico_mapa("Uso do acelerador",
@@ -595,10 +592,11 @@ def gerar(sessao: Session, caminho: Optional[str] = None) -> str:
             a(grafico_linhas(
                 "Evolução na sessão",
                 "Temperatura média de cada pneu, volta a volta.",
-                [e["volta"] for e in ev],
+                [e["x"] for e in ev],
                 [(an.RODA_LABEL[r], CORES_RODA[r], [e["med_" + r] for e in ev])
                  for r in an.RODAS],
-                "volta", "°C", casas=1, altura=260))
+                "volta da sessão" if termica.get("eixo_ordem") else "volta",
+                "°C", casas=1, altura=260))
 
         cab = ("Pneu", "Mín", "Média", "Máx", "Pico em", "% da volta")
         lin = []
@@ -615,8 +613,9 @@ def gerar(sessao: Session, caminho: Optional[str] = None) -> str:
           % ("".join("<th>%s</th>" % esc(c) for c in cab), "".join(lin)))
 
     # ---------- melhor volta em detalhe ----------
-    a("<h2>Melhor volta em detalhe (V%d — %s)</h2>"
-      % (melhor.numero, melhor.tempo_str()))
+    a("<h2>Melhor volta em detalhe (%s — %s)</h2>"
+      % (an.nome_volta(melhor, an.ordens_se_repetem(sessao.voltas), curto=True),
+         melhor.tempo_str()))
     a(grafico_linhas("Velocidade", "Ao longo da distância da volta.", dist,
                      [("Velocidade", SERIE[0], ref["speed_kmh"])],
                      "m", "km/h", casas=0, altura=260))

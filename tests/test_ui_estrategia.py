@@ -475,6 +475,56 @@ class PainelDaEstrategia(unittest.TestCase):
             self.assertEqual(set(q._modelos), {MACIO, MEDIO})
         finally:
             q.destroy()
+    def test_consumo_na_prova_vira_a_corrida(self):
+        p = self.p
+        self.assertIsNone(p.montar_corrida().consumo_prova_l)        # vazio
+        p.var_cons_prova.set("6,5")
+        self.assertAlmostEqual(p.montar_corrida().consumo_prova_l, 6.5)
+        p.var_cons_prova.set("-1")
+        with self.assertRaises(ValueError) as ctx:
+            p.montar_corrida()
+        self.assertIn("Consumo na prova", str(ctx.exception))
+        p.var_cons_prova.set("6,5")
+        self.assertEqual(p.estado()["consumo_prova"], "6,5")
+
+
+    def test_parada_zero_e_recusada(self):
+        for valor in ("0", "-5"):
+            self.p.var_parada.set(valor)
+            with self.assertRaises(ValueError) as ctx:
+                self.p.montar_corrida()
+            self.assertIn("maior que zero", str(ctx.exception))
+
+    def test_cancelar_no_meio_do_calculo(self):
+        import time
+        self._preencher_como_nas_fotos()
+        anterior = self.p.calcular_agora()          # um resultado na tela
+        self.raiz.update()
+        widgets_antes = len(list(_widgets(self.p.area.corpo)))
+        self.assertEqual(str(self.p.btn_cancelar.cget("state")), "disabled")
+        self.p._calcular()
+        self.assertEqual(str(self.p.btn_cancelar.cget("state")), "normal")
+        self.p._cancelar_calculo()
+        # A thread da conta devolve o resultado pelo `after` do Tk, que só
+        # funciona com o laço principal rodando — como no programa.
+        limite = time.time() + 30
+
+        def conferir():
+            if not self.p._calculando or time.time() > limite:
+                self.raiz.quit()
+            else:
+                self.raiz.after(20, conferir)
+        self.raiz.after(20, conferir)
+        self.raiz.mainloop()
+        self.assertFalse(self.p._calculando)
+        self.assertEqual(self.p.lbl.cget("text"), "cálculo cancelado")
+        self.assertEqual(str(self.p.btn_calc.cget("state")), "normal")
+        self.assertEqual(str(self.p.btn_cancelar.cget("state")), "disabled")
+        # o resultado anterior continua na tela
+        self.assertEqual(len(list(_widgets(self.p.area.corpo))), widgets_antes)
+        self.assertIs(self.p._ultimo, anterior)
+
+
 
 
 if __name__ == "__main__":

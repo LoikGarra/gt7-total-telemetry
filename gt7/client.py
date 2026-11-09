@@ -28,6 +28,10 @@ HEARTBEAT_EVERY_SECONDS = 2.0
 AUTO_FALLBACK_TIMEOUT = 3.0
 # tempo sem pacotes para considerar a conexao caida
 STALE_TIMEOUT = 2.0
+# Pacote com packet_id até tantos atrás do último já entregue é atrasado ou
+# repetido (a rede trocou a ordem): é descartado. Mais que isso é o jogo
+# recomeçando a contagem, e vale como fluxo novo.
+JANELA_FORA_DE_ORDEM = 120
 
 
 class GT7Client:
@@ -75,6 +79,7 @@ class GT7Client:
         self.packets_decoded = 0
         self.decode_errors = 0
         self.packets_lost = 0
+        self.packets_out_of_order = 0
         self.heartbeats_sent = 0
         self._last_packet_id: Optional[int] = None
         self._times: Deque[float] = deque(maxlen=180)
@@ -113,10 +118,11 @@ class GT7Client:
         # depois: 0,3% de perda é rede boa, 8% explica um gráfico serrilhado.
         total = self.packets_received or 1
         _reg.info("desconectado | %d recebidos, %d decodificados, %d erros, "
-                  "%d perdidos (%.2f%%), %d heartbeats",
+                  "%d perdidos (%.2f%%), %d fora de ordem, %d heartbeats",
                   self.packets_received, self.packets_decoded,
                   self.decode_errors, self.packets_lost,
-                  100.0 * self.packets_lost / total, self.heartbeats_sent)
+                  100.0 * self.packets_lost / total, self.packets_out_of_order,
+                  self.heartbeats_sent)
         log.zerar_limites("cliente.")
 
     # ------------------------------------------------------------------
@@ -144,6 +150,7 @@ class GT7Client:
                 "packets_decoded": self.packets_decoded,
                 "decode_errors": self.decode_errors,
                 "packets_lost": self.packets_lost,
+                "packets_out_of_order": self.packets_out_of_order,
                 "heartbeats_sent": self.heartbeats_sent,
                 "rate": self.packet_rate,
                 "last_error": self.last_error,
@@ -186,6 +193,7 @@ class GT7Client:
             self.packets_decoded = 0
             self.decode_errors = 0
             self.packets_lost = 0
+            self.packets_out_of_order = 0
             self._last_packet_id = None
             self.last_packet_time = 0.0
             self.last_error = ""
@@ -296,23 +304,36 @@ class GT7Client:
                 self.last_packet_time = now
                 self._times.append(now)
                 pid = parsed["packet_id"]
-                if self._last_packet_id is not None:
-                    gap = pid - self._last_packet_id - 1
-                    if 0 < gap < 1000:
-                        self.packets_lost += gap
-                        # Um buraco grande corta uma volta ao meio; o log
-                        # diz se o dado estranho na análise tem causa na rede.
-                        if gap >= 10:
-                            log.limitar(_reg, "cliente.perda", logging.WARNING,
-                                        "buraco de %d pacotes (~%.0f ms) "
-                                        "no packet_id %d",
-                                        gap, gap * 1000.0 / 60.0, pid)
-                self._last_packet_id = pid
-                self.latest = parsed
-                self.latest_raw = data
-                self.latest_plain = plain
+                # Atrasado ou repetido: já passou, não vai para o gravador.
+                # Antes ia, e o contador de perdas contava duas vezes: o
+                # buraco quando o seguinte chegava antes, e de novo depois
+                # que o atrasado puxava o último id para trás. O atrasado
+                # conta como perdido (não foi usado) e como fora de ordem.
+                atrasado = (self._last_packet_id is not None
+                            and 0 <= self._last_packet_id - pid < JANELA_FORA_DE_ORDEM)
+                if atrasado:
+                    self.packets_out_of_order += 1
+                    log.limitar(_reg, "cliente.ordem", logging.WARNING,
+                                "pacote fora de ordem descartado: packet_id %d "
+                                "depois do %d", pid, self._last_packet_id)
+                else:
+                    if self._last_packet_id is not None:
+                        gap = pid - self._last_packet_id - 1
+                        if 0 < gap < 1000:
+                            self.packets_lost += gap
+                            # Um buraco grande corta uma volta ao meio; o log
+                            # diz se o dado estranho na análise tem causa na rede.
+                            if gap >= 10:
+                                log.limitar(_reg, "cliente.perda", logging.WARNING,
+                                            "buraco de %d pacotes (~%.0f ms) "
+                                            "no packet_id %d",
+                                            gap, gap * 1000.0 / 60.0, pid)
+                    self._last_packet_id = pid
+                    self.latest = parsed
+                    self.latest_raw = data
+                    self.latest_plain = plain
 
-            if self.on_packet:
+            if self.on_packet and not atrasado:
                 try:
                     self.on_packet(parsed)
                 except Exception as exc:  # callback do usuário não derruba a thread

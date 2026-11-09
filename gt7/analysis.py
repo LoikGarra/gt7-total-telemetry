@@ -273,16 +273,19 @@ def termica_por_ponto(sessao: Session, n: int = 300) -> Dict[str, Any]:
     ref = max(voltas, key=lambda v: v.distancia_m)
     total = ref.distancia_m
 
+    # Chave pela posição, não pelo número: com o `lap_count` reiniciado o
+    # número se repete, e uma volta tomava o lugar da outra na média (0.15.0).
     por_volta: Dict[int, Dict[str, List[float]]] = {}
-    for v in voltas:
-        por_volta[v.numero] = reamostrar(v, canais, n=n, dist_total=total)
+    for k, v in enumerate(voltas):
+        por_volta[k] = reamostrar(v, canais, n=n, dist_total=total)
+    k_ref = next(k for k, v in enumerate(voltas) if v is ref)
 
     grade = [total * i / (n - 1) for i in range(n)]
     por_roda: Dict[str, List[float]] = {}
     for r in RODAS:
         c = "tyre_temp_" + r
-        por_roda[r] = [media([por_volta[v.numero][c][i] for v in voltas
-                              if por_volta[v.numero][c]]) for i in range(n)]
+        por_roda[r] = [media([por_volta[k][c][i] for k in range(len(voltas))
+                              if por_volta[k][c]]) for i in range(n)]
 
     delta_lat = [((por_roda["fl"][i] + por_roda["rl"][i]) -
                   (por_roda["fr"][i] + por_roda["rr"][i])) / 2 for i in range(n)]
@@ -290,8 +293,12 @@ def termica_por_ponto(sessao: Session, n: int = 300) -> Dict[str, Any]:
                   (por_roda["rl"][i] + por_roda["rr"][i])) / 2 for i in range(n)]
 
     evolucao = []
-    for v in voltas:
-        linha = {"volta": v.numero, "tempo_str": v.tempo_str()}
+    ordens = ordens_se_repetem(sessao.voltas)
+    xs, pela_posicao = eixo_das_voltas(sessao, voltas)
+    for v, x in zip(voltas, xs):
+        linha = {"volta": v.numero, "x": x,
+                 "rotulo": nome_volta(v, ordens, curto=True),
+                 "tempo_str": v.tempo_str()}
         for r in RODAS:
             t = v.canal("tyre_temp_" + r)
             linha["med_" + r] = media(t)
@@ -318,8 +325,9 @@ def termica_por_ponto(sessao: Session, n: int = 300) -> Dict[str, Any]:
         "temp_min": min(todas),
         "temp_max": max(todas),
         "temp_med": media(todas),
-        "tracado": list(zip(por_volta[ref.numero]["pos_x"],
-                            por_volta[ref.numero]["pos_z"])),
+        "tracado": list(zip(por_volta[k_ref]["pos_x"],
+                            por_volta[k_ref]["pos_z"])),
+        "eixo_ordem": pela_posicao,
     }
 
 
@@ -369,12 +377,6 @@ def ms_para_str(ms: float) -> str:
     return "%d:%02d.%03d" % (m, s, mil)
 
 
-def delta_str(ms: float) -> str:
-    if ms == 0:
-        return "—"
-    return "%+.3f" % (ms / 1000.0)
-
-
 # ---------------------------------------------------------------------------
 # Evolução térmica ao longo da sessão (mínima, média e máxima por volta)
 # ---------------------------------------------------------------------------
@@ -387,7 +389,8 @@ def evolucao_temperatura(sessao: Session) -> Dict[str, Any]:
     voltas = sessao.voltas_incluidas
     if not voltas:
         return {}
-    saida: Dict[str, Any] = {"voltas": [v.numero for v in voltas],
+    xs, pela_posicao = eixo_das_voltas(sessao, voltas)
+    saida: Dict[str, Any] = {"voltas": xs, "ordem": pela_posicao,
                              "tempos": [v.tempo_str() for v in voltas]}
     for r in RODAS:
         mins, meds, maxs = [], [], []
@@ -472,12 +475,6 @@ def metricas_volta(v: Lap) -> Dict[str, Any]:
         "escorregamento_max": max(
             max(abs(x - 1.0) for x in v.canal("slip_" + r)) for r in RODAS),
     }
-
-
-def pontos_por_distancia(v: Lap, canal: str, n: int = 300,
-                         dist_total: Optional[float] = None) -> List[float]:
-    """Atalho para pegar um canal reamostrado por distância."""
-    return reamostrar(v, [canal], n=n, dist_total=dist_total)[canal]
 
 
 # ---------------------------------------------------------------------------
@@ -609,6 +606,54 @@ def detectar_boxes(sessao: Session) -> List[Dict[str, Any]]:
                     # entrada de uma "parada" que é só trecho lento também é
                     "so_lento": paradas[id(v)].get("so_lento", False)})
     return achados
+
+
+def medir_paradas(sessao: Session) -> List[Dict[str, Any]]:
+    """Quanto cada parada custou de verdade, pela telemetria (0.15.0).
+
+    Custo = a volta da parada (e a de entrada, se o pit lane começa antes da
+    linha) menos o mesmo número de voltas típicas — a mediana das voltas
+    limpas da sessão. É o número que vai em "Tempo de cada parada": tudo que
+    a parada custa contra uma volta sem parar. Na corrida de 26/10/2026 em
+    Road Atlanta: 1:29.096 + 1:58.370 − 2 × 1:27.0 ≈ 33,4 s, o que o piloto
+    usava de cabeça. Voltas de "Mapear limites" não contam (o trecho lento
+    delas não é box); custo fora de 5 a 180 s é dado estranho e fica fora.
+    """
+    from .session import FLAGS_TIRAM
+    voltas = sessao.voltas
+    achados = detectar_boxes(sessao)
+    no_box = {id(b["lap"]) for b in achados}
+    entradas = {id(b["lap"]) for b in achados if b["tipo"] == "entrada"}
+    limpas = sorted(v.tempo_ms / 1000.0 for v in voltas
+                    if not v.parcial and v.tempo_ms > 0 and id(v) not in no_box
+                    and not any(f in FLAGS_TIRAM for f in v.flags))
+    if len(limpas) < 3:
+        return []
+    tipica = limpas[len(limpas) // 2] if len(limpas) % 2 else \
+        (limpas[len(limpas) // 2 - 1] + limpas[len(limpas) // 2]) / 2.0
+    indice = {id(v): k for k, v in enumerate(voltas)}
+    saida = []
+    for b in achados:
+        p = b["lap"]
+        if (b["tipo"] != "parada" or p.parcial or p.tempo_ms <= 0
+                or "mapeamento" in p.flags):
+            continue
+        usadas = [p]
+        k = indice[id(p)]
+        if k > 0 and id(voltas[k - 1]) in entradas:
+            e = voltas[k - 1]
+            if not e.parcial and e.tempo_ms > 0:
+                usadas.insert(0, e)
+        perda = sum(v.tempo_ms for v in usadas) / 1000.0 - len(usadas) * tipica
+        if not 5.0 <= perda <= 180.0:
+            continue
+        saida.append({"volta": p.numero,
+                      "entrada": usadas[0].numero if len(usadas) == 2 else None,
+                      "lap": p, "lap_entrada": usadas[0] if len(usadas) == 2 else None,
+                      "perda_s": perda, "tipica_s": tipica,
+                      "tempos_s": [v.tempo_ms / 1000.0 for v in usadas],
+                      "sinais": b.get("sinais", [])})
+    return saida
 
 
 # ---------------------------------------------------------------------------
@@ -1116,15 +1161,18 @@ def segmentar_stints(sessao: Session, queda_c: float = 12.0
         return []
 
     # só as paradas: a volta de entrada no box ainda é do stint anterior
-    voltas_box = {b["volta"] for b in detectar_boxes(sessao)
+    # pela volta em si: pelo número, uma parada na volta 3 cortava também
+    # a volta 3 depois do contador reiniciar (0.15.0)
+    voltas_box = {id(b["lap"]) for b in detectar_boxes(sessao)
                   if b.get("tipo", "parada") == "parada"}
+    repetidas = ordens_se_repetem(sessao.voltas)
     cortes = [0]
     for i in range(1, len(todas)):
         anterior = _temp_tipica(todas[i - 1])
         agora = _temp_inicial(todas[i])
         reiniciou = todas[i].numero < todas[i - 1].numero
         if (anterior - agora >= queda_c or reiniciou
-                or todas[i].numero in voltas_box):
+                or id(todas[i]) in voltas_box):
             cortes.append(i)
     cortes.append(len(todas))
 
@@ -1150,9 +1198,49 @@ def segmentar_stints(sessao: Session, queda_c: float = 12.0
             "primeira": boas[0].numero,
             "ultima": boas[-1].numero,
             "n_voltas": len(boas),
+            # algum número deste stint aparece de novo na sessão
+            "repete": any(id(v) in repetidas for v in boas),
             "pneu": next((v.pneu for v in boas if v.pneu), ""),
         })
     return stints
+
+
+def ordens_se_repetem(voltas: Sequence[Lap]) -> Dict[int, int]:
+    """id(volta) -> posição dela na sessão (1, 2, ...), só das voltas cujo
+    número aparece mais de uma vez; as outras ficam com o nome de sempre.
+
+    O `lap_count` do GT7 reinicia ao voltar do menu: a mesma sessão pode ter
+    quatro "volta 1". Sem a posição, a lista mostrava voltas iguais e o
+    relatório marcava duas como a melhor (0.15.0). Quase toda sessão real
+    tem duas "volta 0" parciais (a de saída e a que sobra no fim): só elas
+    ganham a posição, e não a sessão inteira.
+    """
+    vezes: Dict[int, int] = {}
+    for v in voltas:
+        vezes[v.numero] = vezes.get(v.numero, 0) + 1
+    return {id(v): k + 1 for k, v in enumerate(voltas) if vezes[v.numero] > 1}
+
+
+def eixo_das_voltas(sessao: Session, voltas: Sequence[Lap]) -> Tuple[List[int], bool]:
+    """Onde cada volta fica no eixo X de um gráfico volta a volta: o número,
+    ou — se os números se repetem entre as voltas do gráfico — a posição na
+    sessão (senão a linha anda para trás). Devolve (valores, pela_posicao)."""
+    nums = [v.numero for v in voltas]
+    if len(set(nums)) == len(nums):
+        return nums, False
+    pos = {id(v): k + 1 for k, v in enumerate(sessao.voltas)}
+    return [pos[id(v)] for v in voltas], True
+
+
+def nome_volta(v: Lap, ordens: Optional[Dict[int, int]] = None,
+               curto: bool = False, maiuscula: bool = False) -> str:
+    """'volta 3' ou, com números repetidos, 'volta 3 (7ª da sessão)';
+    curto: 'V3' ou 'V3 (7ª)'. `ordens` vem de `ordens_se_repetem`."""
+    k = (ordens or {}).get(id(v))
+    if curto:
+        return "V%d" % v.numero + (" (%dª)" % k if k else "")
+    nome = "volta %d" % v.numero + (" (%dª da sessão)" % k if k else "")
+    return "V" + nome[1:] if maiuscula else nome
 
 
 def rotulo_stint(st: Dict[str, Any]) -> str:
@@ -1160,12 +1248,19 @@ def rotulo_stint(st: Dict[str, Any]) -> str:
     nums = st.get("numeros") or []
     if not nums:
         return "sem voltas"
+    # com números repetidos na sessão, dois stints saíam "voltas 1 a 3"
+    pos = st.get("posicoes") or []
+    faixa = ""
+    if st.get("repete") and pos:
+        faixa = ("%dª da sessão" % (pos[0] + 1) if len(pos) == 1
+                 else "%dª a %dª da sessão" % (pos[0] + 1, pos[-1] + 1))
     crescente = all(b > a for a, b in zip(nums, nums[1:]))
     if crescente and len(nums) > 1:
-        return "voltas %d a %d" % (nums[0], nums[-1])
+        return "voltas %d a %d" % (nums[0], nums[-1]) + (" (%s)" % faixa if faixa else "")
     if len(nums) == 1:
-        return "volta %d" % nums[0]
-    return "%d voltas (contador reiniciou)" % len(nums)
+        return "volta %d" % nums[0] + (" (%s)" % faixa if faixa else "")
+    return "%d voltas%s (contador reiniciou)" % (len(nums),
+                                                 ", " + faixa if faixa else "")
 
 
 # ---------------------------------------------------------------------------

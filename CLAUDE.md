@@ -35,6 +35,13 @@ python -m unittest discover -s tests -v
 `tests/test_estrategia.py` tem o cenário das fotos de 25/10 com resposta
 conhecida (39:39.9 contra 39:50.3) — se mexer no motor, ele tem de continuar
 passando. Sessões de teste são montadas em memória (`_sessao`).
+`tests/test_sessoes_reais.py` usa as sessões reais (treino 25/10 → corrida
+26/10 fora da amostra, parada de 33,4 s, Spa, mapa de Suzuka): COPIA para
+pasta temporária e é pulado sem `sessoes/`; numa cópia do projeto (worktree),
+`GT7_SESSOES_REAIS` aponta a pasta de origem. Número esperado mudou de
+propósito? Muda no teste também, com o porquê no CHANGELOG.
+`tests/test_robustez.py`: protocolo, Salsa20, gravador, banco e 60 provas
+sorteadas da estratégia com as regras conferidas.
 
 O resto testa-se com o simulador no lugar do console:
 
@@ -101,8 +108,15 @@ Para investigar: `GT7_LOG=DEBUG`; o log fica em `logs/`.
   contra `dados/tracados_gt_telemetry.json` — dados de terceiros, MIT, regerar
   só com `helper/atualizar_tracados.py` — e contra as pistas que o piloto
   adicionou em "Nova pista...", `dados/pistas_usuario.json`); o catálogo é o
-  reserva. Teste que reconhece pista aponta `tracks.PISTAS_USUARIO` (e
-  `tracks.CONHECIDAS`, se encerra sessão) para pasta temporária.
+  reserva. Só uma volta que fecha decide sozinha (`_fecha`); variantes quase
+  iguais (Spa/Spa 24h, Monza com/sem chicane) se separam pelo trecho próprio
+  de cada uma (`_desempatar_variantes`). Teste que reconhece pista aponta
+  `tracks.PISTAS_USUARIO` (e `tracks.CONHECIDAS`, se encerra sessão) para
+  pasta temporária.
+- Número de volta repete na sessão (o `lap_count` reinicia ao voltar do
+  menu): identificar volta pela volta em si (`id(v)`), nunca pelo número; o
+  nome vem de `analysis.nome_volta` (põe a posição só quando o número se
+  repete).
 - PowerShell 5.1: `Set-Content` grava ANSI e `Out-File -Encoding utf8` põe
   BOM (inclusive em mensagem de commit) — usar `-Encoding utf8` com cuidado ou
   escrever pelo Python/Bash.
@@ -126,13 +140,23 @@ Para investigar: `GT7_LOG=DEBUG`; o log fica em `logs/`.
   abre a prova, e o 2º stint depende do 1º (a sobra) — a programação
   dinâmica continua exata pelo `usado`; conferir contra a força bruta se
   mexer. Os multiplicadores (consumo ×, desgaste ×) ficam: são aplicados ao
-  que foi medido no treino (supõem treino a ×1).
+  que foi medido no treino (supõem treino a ×1). "Consumo na prova"
+  (`consumo_prova_l`) substitui o medido × multiplicador; toda conta de
+  combustível passa por `_consumo()`. Voltas ruins em sequência são
+  incidente, não desgaste (`_voltas_atipicas`, acima do melhor ritmo dos dois
+  lados).
 - Mapa da pista (`gt7/mapa.py`): acumula todas as sessões de cada pista em
   `dados/mapas/` (fora do git). O resumo de cada sessão não depende das
   outras; mudou o que entra nele, suba `mapa.VERSAO` (refaz ao abrir a
-  sessão; "Recalcular" na janela "Mapa da pista..." refaz todas). Levantamento
-  importado é "fim do asfalto" (tipo `asfalto`), não borda.
-- Pendências: validar a estratégia fora da amostra (treino num dia, corrida
-  noutro — a corrida de 26/10 bateu em 0,16%, mas com o modelo dela mesma);
-  medir a parada pela telemetria e sugerir na aba Estratégia; volta fantasma
-  ao vivo; exportar para MoTeC i2.
+  sessão; "Recalcular" na janela "Mapa da pista..." refaz todas). Mudou só a
+  montagem (o que se faz com os resumos), suba `mapa.MONTAGEM`: o mapa
+  gravado é remontado uma vez ao abrir uma sessão da pista. Levantamento
+  importado é "fim do asfalto" (tipo `asfalto`), não borda. Borda cercada
+  (fonte "B", 0.15.0): pneu na faixa e outro logo fora, a até 2,5 m.
+- Próxima rodada (combinada em 09/11/2026, detalhes em
+  `ESTADO_DO_PROJETO.md` seção 17): recursos DURANTE a corrida — começar por
+  combustível ao vivo e delta ao vivo, depois volta fantasma e MoTeC i2.
+- Pendências: mais casos fora da amostra (só um validado: treino 25/10 →
+  corrida 26/10, +0,58%, em `test_sessoes_reais.py`). As 4 sessões de Spa de 04/11 estão gravadas como
+  "Spa 24h Layout" mas são do traçado normal — o piloto corrige o campo
+  Pista delas (o programa não muda nome gravado sozinho).

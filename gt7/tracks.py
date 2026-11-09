@@ -700,6 +700,7 @@ def identificar_por_posicao(caminhos: Sequence[Sequence[Tuple[float, float]]],
     # duas versões no mesmo lugar (sentidos opostos): vence a do sentido certo
     candidatos.sort(key=lambda c: (-round(c["confianca"], 2),
                                    -c.get("sentido", 0.0)))
+    desempate = _desempatar_variantes(candidatos, caminhos, minimo, margem)
     for c in candidatos:
         t = c.pop("_t")
         sentido = c.get("sentido")
@@ -719,14 +720,90 @@ def identificar_por_posicao(caminhos: Sequence[Sequence[Tuple[float, float]]],
         a = candidatos[0]
         b = candidatos[1] if len(candidatos) > 1 else None
         folga = b is None or a["confianca"] - b["confianca"] >= margem
+        if desempate:
+            # variantes quase iguais, decididas pelo trecho que só uma tem
+            folga = True
+            a["motivo"] += "; " + desempate
         # mesmo lugar, sentidos opostos (Tokyo Expressway horário e
         # anti-horário): o sentido da volta decide
         gemeo = (b is not None and a.get("sentido", 0.0) >= 0.5
                  and b.get("sentido", 0.0) <= -0.5)
         sentido_ok = a.get("sentido", 1.0) >= -0.5 or a.get("invertida", False)
+        # Só uma volta que fecha decide sozinha. Um pedaço de volta cabe
+        # inteiro num traçado curto que começa igual: 30% de uma volta de
+        # Suzuka era aceito como "Suzuka Circuit East Course" (0.15.0).
+        fecha = any(_fecha(c) for c in caminhos)
         a["aceito"] = (a["confianca"] >= minimo and sentido_ok
-                       and (folga or gemeo))
+                       and (folga or gemeo) and fecha)
+        if not fecha:
+            a["motivo"] += "; só pedaços de volta (nenhuma volta fecha)"
     return candidatos[:limite]
+
+
+def _desempatar_variantes(candidatos: List[Dict[str, Any]],
+                          caminhos: Sequence[Sequence[Tuple[float, float]]],
+                          minimo: float, margem: float) -> str:
+    """Duas variantes quase iguais no topo (Spa e Spa 24h, Monza com e sem
+    chicane): decide pelo trecho que só uma delas tem (0.15.0).
+
+    A nota não separa as duas — diferem menos que a grade de 16 m na maior
+    parte da volta. Mas uma volta inteira de uma variante passa por TODO o
+    traçado dela, inclusive pelas células que ficam longe da outra (a mais
+    de uma célula de qualquer célula dela). Percorreu esse trecho próprio de
+    A e não o de B: é A. Só uma delas tem trecho próprio: percorreu-o, é ela;
+    não passou nem perto, é a outra. Em dúvida, não decide (a pergunta
+    continua). Põe a vencedora em primeiro e devolve a explicação ("" se
+    não decidiu).
+    """
+    if len(candidatos) < 2:
+        return ""
+    a, b = candidatos[0], candidatos[1]
+    if a["confianca"] - b["confianca"] >= margem or min(
+            a["confianca"], b["confianca"]) < minimo:
+        return ""
+    sa, sb = a.get("sentido", 0.0), b.get("sentido", 0.0)
+    if not ((sa >= 0.5 and sb >= 0.5) or (sa <= -0.5 and sb <= -0.5)):
+        return ""                    # sentidos opostos: o sentido já decide
+    ca, cb = a["_t"]["conjunto"], b["_t"]["conjunto"]
+    so_a = {c for c in ca if not any(v in cb for v in _vizinhas(c))}
+    so_b = {c for c in cb if not any(v in ca for v in _vizinhas(c))}
+    if not so_a and not so_b:
+        return ""
+    perto = set()
+    for caminho in caminhos:
+        for x, z in caminho:
+            perto.update(_vizinhas(celula(x, z)))
+    fa = len(so_a & perto) / float(len(so_a)) if so_a else None
+    fb = len(so_b & perto) / float(len(so_b)) if so_b else None
+    vence = None
+    if fa is not None and fb is not None:
+        if fa >= 0.6 and fb <= 0.2:
+            vence = 0
+        elif fb >= 0.6 and fa <= 0.2:
+            vence = 1
+    elif fa is not None:
+        vence = 0 if fa >= 0.6 else 1 if fa <= 0.1 else None
+    else:
+        vence = 1 if fb >= 0.6 else 0 if fb <= 0.1 else None
+    if vence is None:
+        return ""
+    if vence == 1:
+        candidatos[0], candidatos[1] = b, a
+    def pct(f):
+        return "—" if f is None else "%.0f%%" % (100 * f)
+    return ("trecho só de %s percorrido: %s; só de %s: %s"
+            % (a["nome"], pct(fa), b["nome"], pct(fb)))
+
+
+def _fecha(caminho: Sequence[Sequence[float]]) -> bool:
+    """A volta termina perto de onde começou (a até 60 m, ou 3% do que
+    ela andou): é uma volta inteira, não um pedaço."""
+    if len(caminho) < 10:
+        return False
+    andou = sum(math.dist(caminho[i - 1], caminho[i]) for i in range(1, len(caminho)))
+    if andou < 300:
+        return False
+    return math.dist(caminho[0], caminho[-1]) <= max(60.0, 0.03 * andou)
 
 
 def _nome_no_catalogo(nome: str) -> str:

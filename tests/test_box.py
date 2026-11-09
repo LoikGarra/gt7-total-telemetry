@@ -170,6 +170,89 @@ class MenuDaVolta(unittest.TestCase):
         finally:
             raiz.destroy()
 
+class LargadaAntigaNaParada(unittest.TestCase):
+    """0.15.0: a 0.5.0 marcava "largada" na volta da parada (corrida de
+    26/10/2026, volta 14) e a marcação ficou gravada. Ao abrir, vira "box"."""
+
+    def setUp(self):
+        import tempfile
+        self.tmp = tempfile.mkdtemp()
+
+    def tearDown(self):
+        import shutil
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def _abrir(self, marcar):
+        s = _corrida()
+        for numero, flags in marcar.items():
+            s.voltas[numero - 1].flags = list(flags)
+        caminho = ses.salvar(s, os.path.join(self.tmp, "corrida.db"))
+        return {v.numero: v for v in ses.carregar(caminho).voltas}
+
+    def test_largada_na_volta_da_parada_vira_box(self):
+        v = self._abrir({7: ["largada"]})
+        self.assertNotIn("largada", v[7].flags)
+        self.assertIn("box", v[7].flags)
+        self.assertFalse(v[7].incluida)
+
+    def test_largada_da_volta_1_fica(self):
+        v = self._abrir({1: ["largada"], 7: ["largada"]})
+        self.assertIn("largada", v[1].flags)
+
+    def test_largada_posta_a_mao_numa_volta_sem_parada_fica(self):
+        v = self._abrir({3: ["largada"]})
+        self.assertIn("largada", v[3].flags)
+
+
+class TempoDaParadaMedido(unittest.TestCase):
+    """0.15.0: o custo de cada parada pela telemetria (entrada + parada −
+    2 × a volta típica), sugerido na aba Estratégia."""
+
+    def test_entrada_mais_parada_menos_duas_tipicas(self):
+        m = an.medir_paradas(_corrida())
+        self.assertEqual(len(m), 1)
+        self.assertEqual((m[0]["entrada"], m[0]["volta"]), (6, 7))
+        self.assertAlmostEqual(m[0]["tipica_s"], 87.0)
+        self.assertAlmostEqual(m[0]["perda_s"], 89.0 + 118.0 - 2 * 87.0)
+
+    def test_sem_parada_nao_mede(self):
+        s = _corrida()
+        s.voltas = [v for v in s.voltas if v.numero not in (6, 7)]
+        self.assertEqual(an.medir_paradas(s), [])
+
+    def test_mapeamento_nao_e_parada(self):
+        s = _corrida()
+        for v in s.voltas:
+            v.flags.append("mapeamento")
+        self.assertEqual(an.medir_paradas(s), [])
+
+    def test_a_aba_estrategia_sugere_e_o_botao_preenche(self):
+        try:
+            raiz = tk.Tk()
+        except tk.TclError as exc:
+            self.skipTest("sem display: %s" % exc)
+        raiz.withdraw()
+        try:
+            from gt7 import ui_report
+            p = ui_report.PainelEstrategia(raiz, lambda: [], lambda c: None)
+            p.pack()
+            p.mostrar(_corrida())
+            raiz.update()
+            botoes = []
+            pilha = [p.area.corpo]
+            while pilha:
+                w = pilha.pop()
+                pilha.extend(w.winfo_children())
+                if w.winfo_class() == "TButton" and "Tempo de cada parada" in str(w.cget("text")):
+                    botoes.append(w)
+            self.assertEqual(len(botoes), 1)
+            self.assertIn("33,0", botoes[0].cget("text"))
+            p.var_parada.set("30")
+            botoes[0].invoke()
+            self.assertEqual(p.var_parada.get(), "33,0")
+        finally:
+            raiz.destroy()
+
 
 if __name__ == "__main__":
     unittest.main()

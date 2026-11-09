@@ -170,11 +170,48 @@ class PelaPosicao(unittest.TestCase):
         self.assertFalse(r[0]["aceito"])
         self.assertIn("sentido contrário", r[0]["motivo"])
 
-    def test_variantes_quase_iguais_pedem_confirmacao(self):
-        t = self._tracado("Autodromo Nazionale Monza")
-        r = tracks.identificar_por_posicao([_volta_sobre(t["seq"])])
-        self.assertEqual(r[0]["nome"], "Autodromo Nazionale Monza")
-        self.assertFalse(r[0]["aceito"])        # a sem chicane fica a 0,02
+    def test_variantes_quase_iguais_decididas_pelo_trecho_proprio(self):
+        # Até a 0.14.0 pediam confirmação (a nota difere 0,02). Desde a
+        # 0.15.0 decide o trecho que só uma tem: a chicane, o S do 24h.
+        pares = (("Autodromo Nazionale Monza", "Autodromo Nazionale Monza No Chicane"),
+                 ("Circuit de Spa-Francorchamps", "Spa 24h layout"),
+                 ("24 Heures du Mans race track", "24 Heures du Mans race track, no chicane"))
+        for a, b in pares:
+            for nome in (a, b):
+                r = tracks.identificar_por_posicao([_volta_sobre(self._tracado(nome)["seq"])])
+                self.assertEqual(r[0]["nome"], nome)
+                self.assertTrue(r[0]["aceito"], (nome, r[0]["motivo"]))
+                self.assertIn("trecho só de", r[0]["motivo"])
+        # com ruído, em dúvida ele não decide — mas nunca decide errado
+        # (ver test_desempate_nunca_aceita_o_traçado_errado)
+
+    def test_desempate_nunca_aceita_o_traçado_errado(self):
+        errados = []
+        for t in tracks.tracados():
+            for ruido in (0.0, 6.0):
+                r = tracks.identificar_por_posicao([_volta_sobre(t["seq"], ruido=ruido)])
+                if r[0]["aceito"] and r[0]["nome_catalogo"] != tracks._nome_no_catalogo(t["nome"]):
+                    errados.append((t["nome"], ruido, r[0]["nome"]))
+        self.assertEqual(errados, [])
+
+    def test_pedaco_de_volta_nao_vira_o_tracado_curto(self):
+        # 0.15.0: 30% de uma volta de Suzuka cabe inteiro no East Course,
+        # que começa igual, e era aceito como ele
+        t = self._tracado("Suzuka Circuit")
+        volta = _volta_sobre(t["seq"])
+        for frac in (0.3, 0.6, 0.95):
+            r = tracks.identificar_por_posicao([volta[:int(len(volta) * frac)]])
+            self.assertFalse(r[0]["aceito"], (frac, r[0]["nome"]))
+            self.assertIn("pedaços de volta", r[0]["motivo"])
+        r = tracks.identificar_por_posicao([volta])
+        self.assertEqual(r[0]["nome"], "Suzuka Circuit")
+        self.assertTrue(r[0]["aceito"])
+
+    def test_um_pedaco_junto_de_uma_volta_inteira_nao_atrapalha(self):
+        t = self._tracado("Michelin Raceway Road Atlanta")
+        volta = _volta_sobre(t["seq"], ruido=4.0)
+        r = tracks.identificar_por_posicao([volta[:len(volta) // 3], volta])
+        self.assertTrue(r[0]["aceito"])
 
     def test_pouco_dado_nao_decide(self):
         t = self._tracado("Michelin Raceway Road Atlanta")
