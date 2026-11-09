@@ -3,12 +3,15 @@
 O pacote do GT7 **não** traz identificação de circuito nem a geometria da pista.
 O que dá para fazer, e é o que este módulo faz:
 
-1. **Reconhecer a pista** cruzando o que a telemetria mede (comprimento da volta,
-   número de curvas, se é oval, formato do traçado) com a base oficial de 122
-   circuitos do jogo (`dados/course.csv`, extraída por ddm999/gt7info).
+1. **Reconhecer a pista** pela posição do carro, contra os traçados do
+   gt-telemetry e os das pistas que você adicionou; e, de reserva, cruzando o
+   que a telemetria mede (comprimento da volta, número de curvas, reta, formato
+   do traçado) com a base oficial de 122 circuitos do jogo (`dados/course.csv`,
+   extraída por ddm999/gt7info).
 2. **Aprender** — quando você confirma a pista, a assinatura de forma fica salva
-   em `dados/pistas_conhecidas.json` e nas próximas vezes o reconhecimento é
-   imediato e exato.
+   em `dados/pistas_conhecidas.json`. Pista que não está na base (lançada
+   depois dela) ganha nome e traçado em `dados/pistas_usuario.json`, e daí em
+   diante é reconhecida pela posição como as outras.
 3. **Estimar os limites do asfalto** a partir do envelope das suas voltas,
    ancorado nos pontos em que a telemetria reporta zebra ou grama sob os pneus
    (campo `surfaceType` do pacote C). Quanto mais voltas e mais variação de
@@ -24,6 +27,8 @@ import csv
 import json
 import math
 import os
+import re
+from datetime import datetime
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from . import log
@@ -38,6 +43,8 @@ COURSE_URL = "https://ddm999.github.io/gt7info/data/db/course.csv"
 # traçados de referência do gt-telemetry (MIT); ver helper/atualizar_tracados.py
 TRACADOS_JSON = os.path.join(DATA_DIR, "tracados_gt_telemetry.json")
 TRACADOS_LICENCA = os.path.join(DATA_DIR, "LICENCA-gt-telemetry.txt")
+# pistas que o piloto adicionou (fora da base), com o traçado de uma volta dele
+PISTAS_USUARIO = os.path.join(DATA_DIR, "pistas_usuario.json")
 
 # largura típica de um carro de corrida; usada para converter a linha percorrida
 # na faixa que o carro realmente ocupa
@@ -87,7 +94,47 @@ def catalogo() -> List[Dict[str, Any]]:
 
 
 def nomes() -> List[str]:
-    return sorted({p["nome"] for p in catalogo()})
+    """Os nomes do campo Pista: o catálogo, os traçados da base que ele não
+    tem (Sugo) e as pistas que você adicionou. Grafias do mesmo traçado em
+    fontes diferentes aparecem uma vez, como o catálogo escreve."""
+    vistos: Dict[str, str] = {}
+    for n in ([p["nome"] for p in catalogo()]
+              + [t["nome"] for t in tracados()] + list(pistas_usuario())):
+        vistos.setdefault(normalizar_nome(n), n)
+    return sorted(vistos.values())
+
+
+def na_lista(nome: str) -> Optional[str]:
+    """O nome como a lista do campo Pista o escreve, ou None se não está lá."""
+    alvo = normalizar_nome(nome)
+    if not alvo:
+        return None
+    return next((n for n in nomes() if normalizar_nome(n) == alvo), None)
+
+
+def na_base(nome: str) -> Optional[str]:
+    """O nome no catálogo ou nos traçados da base (não nas suas), ou None."""
+    alvo = normalizar_nome(nome)
+    if not alvo:
+        return None
+    for n in [p["nome"] for p in catalogo()] + [t["nome"] for t in tracados()]:
+        if normalizar_nome(n) == alvo:
+            return n
+    return None
+
+
+def parecidas(nome: str) -> List[str]:
+    """Nomes da lista que contêm o digitado ou estão contidos nele: "SUGO"
+    acha "Sugo International Racing Course"."""
+    alvo = normalizar_nome(nome)
+    if len(alvo) < 3:
+        return []
+    saida = []
+    for n in nomes():
+        k = normalizar_nome(n)
+        if k != alvo and (alvo in k or (len(k) >= 4 and k in alvo)):
+            saida.append(n)
+    return saida
 
 
 # ---------------------------------------------------------------------------
@@ -316,8 +363,20 @@ def recarregar_tracados() -> None:
     _tracados = None
 
 
+def _preparar(t: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """O traçado com as células prontas para consulta (ou None, sem células)."""
+    seq = [tuple(c) for c in t.get("celulas", [])]
+    if not seq:
+        return None
+    indice: Dict[Tuple[int, int], int] = {}
+    for i, c in enumerate(seq):
+        indice.setdefault(c, i)
+    return dict(t, seq=seq, conjunto=set(seq), indice=indice)
+
+
 def tracados() -> List[Dict[str, Any]]:
-    """Os traçados de referência, com as células prontas para consulta."""
+    """Os traçados de referência da base (gt-telemetry). Os das pistas que
+    você adicionou estão em `referencias`."""
     global _tracados
     if _tracados is None:
         try:
@@ -328,16 +387,215 @@ def tracados() -> List[Dict[str, Any]]:
         except (OSError, ValueError) as exc:
             _reg.error("não li %s: %s", TRACADOS_JSON, exc)
             bruto = []
-        _tracados = []
-        for t in bruto:
-            seq = [tuple(c) for c in t.get("celulas", [])]
-            if not seq:
-                continue
-            indice: Dict[Tuple[int, int], int] = {}
-            for i, c in enumerate(seq):
-                indice.setdefault(c, i)
-            _tracados.append(dict(t, seq=seq, conjunto=set(seq), indice=indice))
+        _tracados = [p for p in map(_preparar, bruto) if p]
     return _tracados
+
+
+def referencias() -> List[Dict[str, Any]]:
+    """Contra o que a posição é comparada: a base e as pistas que você
+    adicionou (com traçado)."""
+    return tracados() + _tracados_usuario()
+
+
+def tracado_de(nome: str) -> Optional[Dict[str, Any]]:
+    """O traçado de uma pista pelo nome (da base ou seu), ou None."""
+    alvo = normalizar_nome(nome)
+    if not alvo:
+        return None
+    return next((t for t in referencias()
+                 if normalizar_nome(t["nome"]) == alvo), None)
+
+
+def no_tracado(nome: str, caminhos: Sequence[Sequence[Sequence[float]]]
+               ) -> Optional[float]:
+    """Fração dos pontos que cai no traçado da pista (a até uma célula de
+    16 m), ou None se a pista não tem traçado ou não há pontos."""
+    t = tracado_de(nome)
+    if t is None:
+        return None
+    total = dentro = 0
+    for caminho in caminhos:
+        for p in caminho:
+            total += 1
+            if any(v in t["conjunto"] for v in _vizinhas(celula(p[0], p[1]))):
+                dentro += 1
+    return dentro / float(total) if total else None
+
+
+# ---------------------------------------------------------------------------
+# pistas que você adicionou (fora da base)
+# ---------------------------------------------------------------------------
+# Pista lançada depois da base (ou que a base não tem) não tem como ser
+# reconhecida: nem traçado do gt-telemetry, nem linha no catálogo. O piloto dá
+# o nome, e uma volta inteira dele vira o traçado, no mesmo formato e na mesma
+# grade dos da base — daí em diante ela entra no reconhecimento pela posição
+# como qualquer outra. Ficam em `dados/pistas_usuario.json`; remover põe em
+# "removidas", que não entra no reconhecimento mas guarda o traçado.
+_usuario_cache: Tuple[Any, List[Dict[str, Any]]] = (None, [])
+
+
+def _ler_usuario(para_gravar: bool = False) -> Dict[str, Any]:
+    try:
+        with open(PISTAS_USUARIO, encoding="utf-8") as fh:
+            d = json.load(fh)
+        if not isinstance(d, dict):
+            raise ValueError("não é um objeto JSON")
+    except FileNotFoundError:
+        d = {}
+    except (OSError, ValueError) as exc:
+        _reg.error("não li %s: %s", PISTAS_USUARIO, exc)
+        if para_gravar:
+            # Gravar por cima apagaria as pistas que estão lá.
+            raise OSError("%s não pôde ser lido (%s); não vou gravar por cima"
+                          % (os.path.basename(PISTAS_USUARIO), exc))
+        d = {}
+    d.setdefault("versao", 1)
+    d.setdefault("pistas", {})
+    d.setdefault("removidas", {})
+    return d
+
+
+def _gravar_usuario(d: Dict[str, Any]) -> None:
+    """Grava inteiro, por um arquivo temporário (uma falha no meio não deixa
+    o arquivo pela metade). Falha sobe para quem chamou: a tela tem de dizer
+    que a pista não ficou guardada."""
+    global _usuario_cache
+    texto = json.dumps(d, ensure_ascii=False, indent=1)
+    # uma célula por linha, não um número por linha
+    texto = re.sub(r"\[\s+(-?\d+),\s+(-?\d+)\s+\]", r"[\1, \2]", texto)
+    tmp = PISTAS_USUARIO + ".tmp"
+    try:
+        os.makedirs(os.path.dirname(PISTAS_USUARIO) or ".", exist_ok=True)
+        with open(tmp, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(texto + "\n")
+        os.replace(tmp, PISTAS_USUARIO)
+    except OSError as exc:
+        _reg.error("não gravei %s: a pista nova não ficou guardada (%s)",
+                   PISTAS_USUARIO, exc)
+        raise
+    finally:
+        _usuario_cache = (None, [])
+
+
+def _chave_usuario(d: Dict[str, Any], nome: str) -> Optional[str]:
+    alvo = normalizar_nome(nome)
+    return next((k for k in d["pistas"] if normalizar_nome(k) == alvo), None)
+
+
+def pistas_usuario() -> Dict[str, Dict[str, Any]]:
+    """As pistas que você adicionou: nome → dados (células, comprimento...)."""
+    return _ler_usuario()["pistas"]
+
+
+def e_do_usuario(nome: str) -> bool:
+    return _chave_usuario(_ler_usuario(), nome) is not None
+
+
+def sem_tracado(nome: str) -> bool:
+    """Pista sua que ainda não tem traçado (só o nome)."""
+    d = _ler_usuario()
+    k = _chave_usuario(d, nome)
+    return k is not None and not d["pistas"][k].get("celulas")
+
+
+def _tracados_usuario() -> List[Dict[str, Any]]:
+    global _usuario_cache
+    try:
+        st = os.stat(PISTAS_USUARIO)
+    except OSError:
+        return []
+    chave = (PISTAS_USUARIO, st.st_mtime_ns, st.st_size)
+    if _usuario_cache[0] == chave:
+        return _usuario_cache[1]
+    lista = []
+    for nome, p in _ler_usuario()["pistas"].items():
+        t = _preparar({"id": "usuario:" + nome, "nome": nome,
+                       "comprimento": p.get("comprimento", 0),
+                       "largada": p.get("largada"),
+                       "celulas": p.get("celulas", []), "usuario": True})
+        if t:
+            lista.append(t)
+    _usuario_cache = (chave, lista)
+    return lista
+
+
+def celulas_da_volta(pontos: Sequence[Sequence[float]]) -> List[List[int]]:
+    """Uma volta como a sequência de células de 16 m, no formato da base.
+
+    Sem repetir a célula seguida e sem o vaivém de quem anda na divisa de
+    duas células (A B A vira A): a ordem é o que diz o sentido da pista.
+    A ponta final que volta à célula da largada sai (a volta é fechada).
+    """
+    seq: List[Tuple[int, int]] = []
+    for p in pontos:
+        c = celula(p[0], p[1])
+        if seq and seq[-1] == c:
+            continue
+        if len(seq) >= 2 and seq[-2] == c:
+            seq.pop()
+            continue
+        seq.append(c)
+    while len(seq) > 2 and seq[-1] == seq[0]:
+        seq.pop()
+    return [list(c) for c in seq]
+
+
+def adicionar_pista(nome: str, pontos: Optional[Sequence[Sequence[float]]] = None,
+                    comprimento_m: float = 0.0, sessao: str = "",
+                    substituir: bool = False) -> Dict[str, Any]:
+    """Guarda uma pista que não está na base, com o nome que o piloto deu.
+
+    Com `pontos` (uma volta inteira, da linha à linha), guarda o traçado: daí
+    em diante a pista é reconhecida pela posição. Sem pontos, só o nome; o
+    traçado vem da primeira sessão gravada com ele. Pista que já tem
+    traçado só o troca com `substituir`. Devolve o que ficou guardado, com
+    o `nome`. ValueError: nome vazio, da base, ou volta curta demais.
+    OSError: não gravou (já está no log).
+    """
+    nome = " ".join((nome or "").split())
+    if not nome:
+        raise ValueError("Dê um nome à pista.")
+    base = na_base(nome)
+    if base:
+        raise ValueError("\"%s\" já está na lista (como \"%s\")." % (nome, base))
+    celulas: List[List[int]] = []
+    if pontos:
+        celulas = celulas_da_volta(pontos)
+        if len(celulas) < 10:
+            raise ValueError("A volta é curta demais para guardar o traçado "
+                             "(%d células de 16 m)." % len(celulas))
+    d = _ler_usuario(para_gravar=True)
+    chave = _chave_usuario(d, nome) or nome
+    agora = datetime.now().isoformat(timespec="seconds")
+    p = d["pistas"].get(chave) or {"criada_em": agora, "celulas": []}
+    if celulas:
+        if p.get("celulas") and not substituir:
+            raise ValueError("\"%s\" já tem traçado." % chave)
+        p.update(celulas=celulas, largada=celulas[0],
+                 comprimento=round(float(comprimento_m), 1),
+                 sessao=sessao, tracado_em=agora)
+    d["pistas"][chave] = p
+    _gravar_usuario(d)
+    _reg.info("pista adicionada: %s (%s)", chave,
+              "%d células, %.0f m, de %s" % (len(celulas), comprimento_m,
+                                             sessao or "?")
+              if celulas else "sem traçado ainda")
+    return dict(p, nome=chave)
+
+
+def remover_pista(nome: str) -> bool:
+    """Tira a pista da lista e do reconhecimento. Não apaga: ela vai para
+    "removidas", com o traçado. False se não era uma pista sua."""
+    d = _ler_usuario(para_gravar=True)
+    chave = _chave_usuario(d, nome)
+    if chave is None:
+        return False
+    p = d["pistas"].pop(chave)
+    p["removida_em"] = datetime.now().isoformat(timespec="seconds")
+    d["removidas"][chave] = p
+    _gravar_usuario(d)
+    _reg.info("pista removida da lista: %s", chave)
+    return True
 
 
 def celula(x: float, z: float) -> Tuple[int, int]:
@@ -404,9 +662,9 @@ def identificar_por_posicao(caminhos: Sequence[Sequence[Tuple[float, float]]],
     volta no curto cai 100% dentro do longo); a cobertura separa. O `sentido`
     separa as pistas que têm versão nos dois sentidos no mesmo lugar.
     `aceito` diz se o primeiro passou da nota mínima com folga sobre o
-    segundo e no sentido certo.
+    segundo e no sentido certo. `usuario`: é uma pista que você adicionou.
     """
-    refs = tracados()
+    refs = referencias()
     contagem: Dict[Tuple[int, int], int] = {}
     total = 0
     for caminho in caminhos:
@@ -435,7 +693,7 @@ def identificar_por_posicao(caminhos: Sequence[Sequence[Tuple[float, float]]],
                            "comprimento": t.get("comprimento", 0),
                            "precisao": precisao, "cobertura": cobertura,
                            "confianca": round(nota, 3), "conhecida": False,
-                           "_t": t})
+                           "usuario": bool(t.get("usuario")), "_t": t})
     candidatos.sort(key=lambda c: -c["confianca"])
     for c in candidatos[:3]:
         c["sentido"] = _sentido(caminhos, c["_t"])

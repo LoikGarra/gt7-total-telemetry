@@ -8,6 +8,19 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from gt7 import tracks  # noqa: E402
 
+_PISTAS_USUARIO = tracks.PISTAS_USUARIO
+
+
+def setUpModule():
+    # o reconhecimento pela posição inclui as pistas que o piloto adicionou
+    # (dados/pistas_usuario.json): aqui só a base conta
+    tracks.PISTAS_USUARIO = os.path.join(os.path.dirname(__file__), "dados",
+                                         "nao_existe_pistas_usuario.json")
+
+
+def tearDownModule():
+    tracks.PISTAS_USUARIO = _PISTAS_USUARIO
+
 
 class Catalogo(unittest.TestCase):
     """Só o catálogo: as pistas já aprendidas ficam de fora do teste."""

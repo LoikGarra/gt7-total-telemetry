@@ -12,6 +12,88 @@ etiqueta `vX.Y.Z` com o resumo dela (`git tag -n9` lista todas).
 
 ---
 
+## 0.13.0 — 09/11/2026 — Pista nova, com o nome dado pelo piloto
+
+Pergunta do piloto: e as pistas que não estão na lista, como a SUGO, ou uma
+que o jogo ganhar depois? O programa reconheceria sozinho?
+
+**Como era.** O reconhecimento pela posição (0.5.0) só conhece os 85
+traçados do gt-telemetry, e o catálogo (`course.csv`) as 122 pistas da base.
+Pista fora dos dois saía, no máximo, com um palpite errado do catálogo pelo
+comprimento. E o campo Pista só listava o catálogo.
+
+- **A Sugo já era reconhecida** pela posição (está nos traçados da base,
+  nota 1,00 contra 0,29 da segunda), só não aparecia no campo Pista:
+  "Sugo International Racing Course" é o único traçado da base que o
+  `course.csv` não tem. `tracks.nomes()` agora junta catálogo, traçados da
+  base e as pistas do piloto, sem repetir grafias do mesmo traçado (123
+  nomes).
+- **Pista de fato nova** não tinha como ser reconhecida. `registrar`
+  guardava a assinatura de forma em `pistas_conhecidas.json`, mas essa só
+  entra no caminho do catálogo, sempre perguntando.
+
+**Pista nova** (`tracks.adicionar_pista`, botão "Nova pista..." ao lado do
+campo Pista). O piloto dá o nome; uma volta inteira dele vira o traçado, na
+mesma grade de 16 m e no mesmo formato dos da base (sequência de células,
+`celulas_da_volta`: sem repetir a célula seguida e sem o vaivém A B A de quem
+anda na divisa de duas), em `dados/pistas_usuario.json`. `referencias()` =
+base + as do piloto, e `identificar_por_posicao` compara com todas: daí em
+diante a pista é aceita sozinha, com o nome dele. Numa pista sintética de
+~2,6 km (205 células): voltas a 0, 5 e 10 m do traçado guardado dão nota
+1,00, aceitas, sentido 0,99; ao contrário, não aceita. Com ela na lista, os
+85 traçados da base continuam se reconhecendo (85 de 85).
+
+- De onde vem o traçado: da sessão aberta, se tiver volta inteira e a
+  posição não a reconhecer como outra pista (a sessão ganha o nome, no
+  arquivo também, e entra no mapa); senão, da primeira sessão encerrada com
+  o nome no campo Pista, sem perguntar. Nome só digitado no campo, que não
+  está na lista, também vira pista nova ao encerrar — perguntando.
+- Nome que está na base (catálogo ou traçado) não vira pista nova; nome
+  parecido com um da lista avisa antes (`parecidas`: "SUGO" acha a Sugo). Se
+  mesmo assim a sessão de um nome novo cair num traçado da base, o
+  programa propõe o nome da base, e o nome criado à toa sai da lista.
+- "Remover da lista" não apaga: move para `removidas`, com o traçado.
+- Arquivo ilegível não é sobrescrito (gravar por cima apagaria as pistas
+  que estão nele): `adicionar_pista` recusa, com OSError, e a janela diz.
+  Gravação por arquivo temporário + `os.replace`; falha vai para o log e
+  para a tela.
+- O mapa acumulado confere a sessão contra o traçado da pista nova, como
+  faz com as da base (`mapa._no_tracado_conhecido` passou a usar
+  `tracks.no_tracado`). O resumo das sessões não mudou: `mapa.VERSAO` fica.
+
+**O campo Pista agora é conferido** (`_conferir_pista_informada`). Ele
+guarda a pista da última sessão; indo para outra pista sem trocá-lo, a
+sessão ficava com o nome errado e `registrar` **sobrescrevia a assinatura
+da pista certa** com a da outra. Agora, ao encerrar:
+
+| Situação | O que acontece |
+|---|---|
+| a posição reconhece outra pista | pergunta: usar a reconhecida? |
+| a pista do campo tem traçado e menos da metade das voltas passa por ele | pergunta: tirar o nome desta sessão? (e o reconhecimento segue como se o campo estivesse vazio) |
+| o nome não está na lista | pergunta: guardar como pista nova? |
+| pista nova sem traçado ainda | guarda o traçado, sem perguntar |
+| a posição confirma a do campo | nada muda |
+
+A pergunta dos palpites do catálogo lembra o "Nova pista...".
+
+**Nome de arquivo** (`Session.nome_padrao`). O nome da pista vira o nome do
+arquivo da sessão, e o que o Windows não aceita (`<>:"/\|?*`) vira "_". Com
+"/" o banco não abria (visto testando a 0.12.1, com nome de pista
+sintética). Com
+":" — as duas "Willow Springs International Raceway: ..." do catálogo, ou
+um nome de pista nova — o SQLite gravava num fluxo alternativo do NTFS,
+dentro de um arquivo "willow_springs_international_raceway" sem extensão:
+a sessão sumia da lista de sessões salvas e do mapa (conferido numa pasta
+temporária). Nenhuma sessão gravada aqui foi atingida.
+
+Inventário da interface regravado: a lista de pistas ganha a Sugo, o botão
+"Nova pista..." e a janela dele; nada sumiu. Os testes de `test_tracks.py`
+e o inventário não leem as pistas do piloto. 28 testes novos
+(`test_pistas_novas.py`: as pistas novas, o campo conferido ao encerrar com o
+`_detectar_pista` de verdade, e a janela no monitor de verdade).
+
+---
+
 ## 0.12.1 — 06/11/2026 — "Mapear limites" perdia a sessão inteira
 
 Pergunta do piloto: o mapeamento da pista está funcionando? Nenhuma das 35

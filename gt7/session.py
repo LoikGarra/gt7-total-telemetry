@@ -235,7 +235,14 @@ class Session:
         return min(val, key=lambda v: v.duracao_ms) if val else None
 
     def nome_padrao(self) -> str:
-        base = self.pista or "sessao"
+        # O nome da pista vira nome de arquivo: o que o Windows não aceita
+        # vira "_". Com "/" o banco não abria. Com ":" (as duas "Willow
+        # Springs International Raceway: ..." do catálogo, ou um nome
+        # digitado) o SQLite gravava num fluxo alternativo do NTFS, dentro de
+        # um arquivo "willow_springs_international_raceway" sem extensão: a
+        # sessão sumia da lista de sessões salvas e do mapa (conferido).
+        base = "".join("_" if c in '<>:"/\\|?*' or ord(c) < 32 else c
+                       for c in (self.pista or "sessao")).strip(" .") or "sessao"
         return "%s_%s" % (base.replace(" ", "_").lower(),
                           self.criada_em.strftime("%Y%m%d_%H%M%S"))
 

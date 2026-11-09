@@ -196,7 +196,7 @@ troca de aba e atualização ao vivo leves.
 | Aba | Para que serve |
 |---|---|
 | **Painel** | leitura ao vivo: velocidade, RPM com zona de alerta, marcha, pedais, corrida, motor, flags, pneus e nome do carro |
-| **Sessão** | abre e fecha sessões, escolhe quais voltas entram no relatório, importa e exporta, salva CSV da sessão ou de uma volta; "Mapa da pista..." mostra o mapa acumulado da pista |
+| **Sessão** | abre e fecha sessões, escolhe quais voltas entram no relatório, importa e exporta, salva CSV da sessão ou de uma volta; "Mapa da pista..." mostra o mapa acumulado da pista; "Nova pista..." adiciona uma pista que não está na lista |
 | **Relatório** | o relatório da sessão inteira, desenhado aqui dentro — sem abrir HTML |
 | **Voltas** | relatório de uma volta específica, escolhida num seletor, com o **mapa da volta fixo à esquerda** seguindo o cursor dos gráficos (ver abaixo) |
 | **Comparar** | duas **voltas** sobrepostas — da mesma sessão ou de sessões diferentes — com delta acumulado e comentário opcional da IA; gráficos com zoom e cursor ligados |
@@ -566,6 +566,7 @@ dados/
   maker.csv         base de fabricantes
   course.csv        base de 122 circuitos (nome, comprimento, curvas, oval)
   pistas_conhecidas.json   assinaturas das pistas que você já confirmou
+  pistas_usuario.json      pistas que você adicionou, com o traçado (criado sozinho)
   tracados_gt_telemetry.json   85 traçados de referência (gt-telemetry, MIT)
   LICENCA-gt-telemetry.txt     a licença desses traçados
   limites_pistas.json   levantamentos importados (criado sozinho)
@@ -864,6 +865,38 @@ como Willow Springs.
 
 Quando você confirma, a **assinatura de forma** do traçado também fica
 guardada em `dados/pistas_conhecidas.json`.
+
+**A pista do campo é conferida.** O campo Pista guarda a da última sessão;
+se as voltas não passam pelo traçado dela (menos da metade), ou a posição
+reconhece outra pista, o programa avisa e pergunta antes de gravar a sessão
+com o nome errado.
+
+### Pista nova (fora da lista)
+
+Pista que o jogo ganhou depois da base do programa não tem traçado nem linha
+no catálogo: não tem como ser reconhecida sozinha. Para ela, o botão **Nova
+pista...**, ao lado do campo Pista:
+
+1. Dê um nome e clique em **Adicionar**.
+   - Com uma sessão dela aberta (com pelo menos uma volta inteira), o
+     traçado sai dessa sessão na hora: a sessão fica com o nome, entra no
+     mapa da pista, e pronto.
+   - Sem sessão aberta, a pista entra na lista e já fica escolhida no campo
+     Pista; o traçado é guardado ao encerrar a primeira sessão nela.
+2. Daí em diante a pista é **reconhecida pela posição**, como as da base, com
+   o nome que você deu — e o mapa acumulado, os limites e a estratégia
+   funcionam por esse nome como em qualquer outra.
+
+Também dá para só digitar o nome no campo Pista antes de abrir a sessão: ao
+encerrar, o programa pergunta se é uma pista nova e guarda o traçado.
+
+O traçado é uma volta sua na mesma grade de 16 m da base, em
+`dados/pistas_usuario.json`. Nome que já está na lista não vira pista nova,
+e o programa avisa se o nome parece o de uma que está (digitar "SUGO" acha
+"Sugo International Racing Course", que está nos traçados da base e já é
+reconhecida pela posição). "Remover da lista" tira a pista do reconhecimento;
+as sessões e o mapa dela continuam, e o traçado fica guardado em
+`removidas`, no mesmo arquivo.
 
 ## Limites da pista no mapa
 

@@ -111,6 +111,22 @@ def gravar_estrategia(pista: str, estado: Dict[str, Any]) -> None:
     save_config({"estrategia": por_pista})
 
 
+def _voltas_inteiras(sessao) -> list:
+    """As voltas da linha à linha, com amostras: de onde sai o traçado."""
+    return [v for v in sessao.voltas
+            if v.amostras and v.distancia_m > 300
+            and not v.parcial and "incompleta" not in v.flags]
+
+
+def _volta_tipica(voltas: list):
+    """A volta de comprimento mais perto da mediana (None sem voltas)."""
+    if not voltas:
+        return None
+    dists = sorted(v.distancia_m for v in voltas)
+    mediana = dists[len(dists) // 2]
+    return min(voltas, key=lambda v: abs(v.distancia_m - mediana))
+
+
 def format_value(field: proto.Field, value: Any) -> str:
     if isinstance(value, (bytes, bytearray)):
         txt = value.decode("ascii", "replace").replace("\x00", ".")
@@ -646,8 +662,13 @@ class App(tk.Tk):
         topo = ttk.Frame(root)
         topo.pack(fill="x", pady=(0, 8))
         ttk.Label(topo, text="Pista:").grid(row=0, column=0, sticky="w")
-        ttk.Combobox(topo, textvariable=self.var_pista, width=26,
-                     values=tracks.nomes()).grid(row=0, column=1, padx=(6, 14))
+        self.cb_pista = ttk.Combobox(topo, textvariable=self.var_pista, width=26,
+                                     values=tracks.nomes())
+        self.cb_pista.grid(row=0, column=1, padx=(6, 6))
+        # pista que não está na lista (lançada depois da base): ganha nome e
+        # traçado, e passa a ser reconhecida pela posição
+        ttk.Button(topo, text="Nova pista...", command=self._abrir_pistas_novas
+                   ).grid(row=0, column=2, padx=(0, 14), sticky="w")
         # O pneu saiu daqui: uma sessão tem vários stints e cada um pode ter
         # composto diferente. Agora é rótulo por volta, no menu de botão
         # direito da lista de voltas.
@@ -1109,7 +1130,10 @@ class App(tk.Tk):
             self.configure(cursor="")
 
     def _detectar_pista(self, sessao) -> None:
-        """Reconhece a pista pelo comprimento, curvas e formato do traçado."""
+        """Reconhece a pista: pela posição (traçados da base e as pistas que
+        você adicionou), senão pelo comprimento, curvas e reta do catálogo.
+        A pista do campo é conferida contra a posição; nome que não está na
+        lista vira pista nova, com o traçado desta sessão."""
         # Só voltas inteiras. Fragmentos de `lap_count` reiniciado e voltas
         # de entrada no box puxavam a média de 4573 m para 3693 m — 19% de
         # erro, e como `identificar` descarta candidatos fora de 6%, a pista
@@ -1135,15 +1159,18 @@ class App(tk.Tk):
         pontos = an.tracado(ref, passo=2)
         # Primeiro pela POSIÇÃO, contra os traçados de referência: acerta os
         # 85 traçados que a base tem (Road Atlanta inclusive, que pelo
-        # comprimento e pelas curvas saía como Willow Springs).
+        # comprimento e pelas curvas saía como Willow Springs) e as pistas
+        # que você adicionou.
+        caminhos = [an.tracado(v, passo=2) for v in voltas]
         candidatos = []
         try:
-            candidatos = tracks.identificar_por_posicao(
-                [an.tracado(v, passo=2) for v in voltas])
+            candidatos = tracks.identificar_por_posicao(caminhos)
         except Exception:
             _reg.exception("falha ao identificar a pista pela posição")
         for c in candidatos:
             c["nome"] = c.get("nome_catalogo") or c["nome"]
+        pela_posicao = (candidatos[0] if candidatos and candidatos[0].get("aceito")
+                        else None)
         # Pista fora da base (ou nota baixa): pelo comprimento, curvas, reta
         # e desnível contra o catálogo, como antes. A reta mais longa e o
         # desnível valem 0,48 da confiança — sem passá-los, `identificar`
@@ -1158,21 +1185,24 @@ class App(tk.Tk):
             except Exception:
                 _reg.exception("falha ao identificar a pista "
                                "(%.0f m, %d curvas)", comp, curvas)
-                return
-        if not candidatos:
+                candidatos = []
+        if candidatos:
+            melhor = candidatos[0]
+            _reg.info("pista reconhecida: %s (%.0f%%) — %s", melhor["nome"],
+                      melhor["confianca"] * 100, melhor["motivo"])
+            sessao.pista_auto = melhor["nome"]
+            sessao.pista_confianca = melhor["confianca"]
+        else:
             _reg.info("pista nao reconhecida: %.0f m, %d curvas, "
                       "reta maior %.0f m", comp, curvas,
                       med.get("reta_maior", 0.0))
+
+        if sessao.pista and self._conferir_pista_informada(
+                sessao, pela_posicao, caminhos, med, pontos):
+            return
+        if not candidatos:
             return
         melhor = candidatos[0]
-        _reg.info("pista reconhecida: %s (%.0f%%) — %s",
-                  melhor["nome"], melhor["confianca"] * 100, melhor["motivo"])
-        sessao.pista_auto = melhor["nome"]
-        sessao.pista_confianca = melhor["confianca"]
-
-        if sessao.pista:      # você já informou: só aprende a assinatura
-            tracks.registrar(sessao.pista, comp, curvas, pontos)
-            return
         if melhor.get("aceito"):
             # Pela posição, com folga sobre o segundo e no sentido certo: não
             # há o que perguntar. (Variantes quase iguais — com e sem chicane
@@ -1189,11 +1219,309 @@ class App(tk.Tk):
         if messagebox.askyesno(
                 "Pista reconhecida",
                 "Pela telemetria: %s m de volta e %d curvas.\n\n"
-                "Palpites:\n%s\n\nUsar \"%s\" como pista desta sessão?"
+                "Palpites:\n%s\n\nUsar \"%s\" como pista desta sessão?\n\n"
+                "Se não for nenhuma delas e a pista não estiver na lista, "
+                "responda Não e use \"Nova pista...\" na aba Sessão: o "
+                "traçado desta sessão fica guardado com o nome que você der."
                 % (round(comp), curvas, opcoes, melhor["nome"])):
             sessao.pista = melhor["nome"]
             self.var_pista.set(melhor["nome"])
             tracks.registrar(melhor["nome"], comp, curvas, pontos)
+
+    def _conferir_pista_informada(self, sessao, pela_posicao, caminhos,
+                                  med, pontos) -> bool:
+        """A pista do campo contra a posição do carro.
+
+        True: a sessão fica com uma pista (a informada ou a que a posição
+        achou). False: o piloto tirou a informada, e o reconhecimento segue
+        como se o campo estivesse vazio.
+
+        O campo guarda a pista da última sessão. Indo para outra pista sem
+        trocá-lo, a sessão nova ficava com o nome errado e `registrar`
+        sobrescrevia a assinatura da pista certa com a desta (até a 0.12.1).
+        """
+        informada = sessao.pista.strip()
+        alvo = tracks.normalizar_nome(informada)
+        comp, curvas = med["comprimento_m"], med["curvas"]
+        if pela_posicao is not None:
+            outra = pela_posicao["nome"]
+            if tracks.normalizar_nome(outra) != alvo and messagebox.askyesno(
+                    "Pista diferente",
+                    "Você informou \"%s\", mas pela posição do carro esta "
+                    "sessão é \"%s\" (%s).\n\nUsar \"%s\"?"
+                    % (informada, outra, pela_posicao["motivo"], outra)):
+                if tracks.sem_tracado(informada):
+                    # nome criado para uma pista que já estava na lista
+                    # (digitou "SUGO", e a base tem a Sugo): sai da lista
+                    try:
+                        tracks.remover_pista(informada)
+                        self._atualizar_nomes_pista()
+                    except OSError:
+                        # o erro de gravação já foi para o log
+                        _reg.warning("\"%s\" ficou na lista de pistas novas",
+                                     informada)
+                sessao.pista = outra
+                self.var_pista.set(outra)
+                tracks.registrar(outra, comp, curvas, pontos)
+                return True
+            # A posição confirma a informada, ou o piloto ficou com ela. Se
+            # ela é uma pista nova sem traçado, não aprende o desta sessão:
+            # seria a cópia de "outra", e as duas deixariam de ser
+            # reconhecidas sozinhas (nenhuma com folga sobre a outra).
+            tracks.registrar(informada, comp, curvas, pontos)
+            return True
+        frac = tracks.no_tracado(informada, caminhos)
+        if frac is not None and frac < 0.5:
+            if messagebox.askyesno(
+                    "Pista diferente",
+                    "Você informou \"%s\", mas só %.0f%% das voltas passam pelo "
+                    "traçado dela. O campo Pista pode ter ficado com a pista "
+                    "da sessão anterior.\n\nTirar \"%s\" desta sessão? Se for "
+                    "uma pista que não está na lista, use \"Nova pista...\" "
+                    "depois, com a sessão aberta."
+                    % (informada, 100 * frac, informada)):
+                sessao.pista = ""
+                self.var_pista.set("")
+                return False
+        elif frac is None and not tracks.na_base(informada):
+            # Nome que não está na base e ainda sem traçado: pista nova. Se
+            # foi adicionada em "Nova pista...", aprende sem perguntar; se o
+            # nome foi só digitado no campo, pergunta (pode ser engano).
+            if tracks.e_do_usuario(informada) or messagebox.askyesno(
+                    "Pista nova",
+                    "\"%s\" não está na lista de pistas.\n\nGuardar como pista "
+                    "nova? O traçado desta sessão fica guardado e, nas "
+                    "próximas, a pista é reconhecida sozinha pela posição, "
+                    "com este nome." % informada):
+                self._guardar_tracado(sessao, informada)
+        tracks.registrar(informada, comp, curvas, pontos)
+        return True
+
+    def _guardar_tracado(self, sessao, nome: str) -> bool:
+        """Guarda `nome` como pista nova, com o traçado da volta inteira mais
+        típica da sessão (sem volta inteira, só o nome)."""
+        inteiras = _voltas_inteiras(sessao)
+        ref = _volta_tipica(inteiras)
+        try:
+            p = tracks.adicionar_pista(
+                nome, an.tracado(ref, passo=2) if ref else None,
+                comprimento_m=ref.distancia_m if ref else 0.0,
+                sessao=os.path.basename(sessao.caminho or "")
+                or sessao.nome_padrao(), substituir=True)
+        except ValueError as exc:
+            messagebox.showwarning("Pista nova", str(exc))
+            return False
+        except OSError as exc:
+            messagebox.showerror("Pista nova",
+                                 "A pista não ficou guardada: %s" % exc)
+            return False
+        self._atualizar_nomes_pista()
+        self.lbl_status.configure(
+            text=("Pista nova \"%s\" guardada com o traçado desta sessão: nas "
+                  "próximas ela é reconhecida sozinha." % p["nome"]) if ref else
+                 ("Pista nova \"%s\" na lista; o traçado vem da primeira sessão "
+                  "com uma volta inteira." % p["nome"]))
+        return True
+
+    def _atualizar_nomes_pista(self) -> None:
+        cb = getattr(self, "cb_pista", None)
+        if cb is not None:
+            cb.configure(values=tracks.nomes())
+
+    def _abrir_pistas_novas(self):
+        """Pista que não está na lista (lançada depois da base do programa).
+
+        O piloto dá o nome; o traçado sai de uma volta inteira — da sessão
+        aberta, ou da primeira gravada com esse nome no campo Pista — e daí
+        em diante a pista é reconhecida pela posição, com esse nome.
+        """
+        jan = tk.Toplevel(self)
+        jan.title("Nova pista")
+        jan.configure(bg=BG)
+        jan.geometry("820x560")
+        ttk.Label(jan, text="Nova pista", font=tema.ft(13)).pack(
+            anchor="w", padx=14, pady=(12, 2))
+        ttk.Label(jan, foreground=MUTED, wraplength=780, justify="left",
+                  text="Para a pista que não está na lista (lançada depois da "
+                       "base do programa). Dê um nome: o traçado é guardado de "
+                       "uma volta inteira e, daí em diante, a pista é "
+                       "reconhecida sozinha pela posição do carro, com esse "
+                       "nome — e o mapa da pista se forma como nas outras."
+                  ).pack(anchor="w", padx=14, pady=(0, 10))
+
+        # de onde vem o traçado: a sessão aberta, se tiver volta inteira e
+        # não for de uma pista que a posição já reconhece
+        fonte, inteiras = None, []
+        s = self.sessao
+        if s is None:
+            origem = ("Sem sessão aberta: o traçado é guardado ao encerrar a "
+                      "primeira sessão gravada com este nome no campo Pista.")
+        else:
+            inteiras = _voltas_inteiras(s)
+            reconhecida = None
+            if inteiras:
+                try:
+                    r = tracks.identificar_por_posicao(
+                        [an.tracado(v, passo=2) for v in inteiras])
+                    if r and r[0].get("aceito"):
+                        reconhecida = r[0].get("nome_catalogo") or r[0]["nome"]
+                except Exception:
+                    _reg.exception("falha ao identificar a pista pela posição")
+            if not inteiras:
+                origem = ("A sessão aberta não tem volta inteira: o traçado "
+                          "vem da primeira sessão gravada com este nome.")
+            elif reconhecida:
+                origem = ("A sessão aberta é de \"%s\" (reconhecida pela "
+                          "posição): o traçado da pista nova vem da primeira "
+                          "sessão gravada com o nome dela." % reconhecida)
+            else:
+                fonte = s
+                origem = ("O traçado sai da sessão aberta (%s · %d volta(s) "
+                          "inteira(s), %.0f m)."
+                          % (os.path.basename(s.caminho or "") or "sem arquivo",
+                             len(inteiras), _volta_tipica(inteiras).distancia_m))
+
+        linha = ttk.Frame(jan)
+        linha.pack(fill="x", padx=14)
+        ttk.Label(linha, text="Nome:").pack(side="left")
+        sugestao = ""
+        for n in ((fonte.pista if fonte else ""), self.var_pista.get()):
+            n = (n or "").strip()
+            if n and not tracks.na_lista(n):
+                sugestao = n
+                break
+        var_nome = tk.StringVar(value=sugestao)
+        campo = ttk.Entry(linha, textvariable=var_nome, width=40)
+        campo.pack(side="left", padx=(6, 8))
+        var_usar = tk.BooleanVar(value=fonte is not None)
+        ttk.Checkbutton(jan, text="Usar as voltas da sessão aberta",
+                        variable=var_usar,
+                        state="normal" if fonte else "disabled").pack(
+            anchor="w", padx=14, pady=(8, 0))
+        ttk.Label(jan, foreground=MUTED, wraplength=780, justify="left",
+                  text=origem).pack(anchor="w", padx=14, pady=(2, 10))
+
+        cols = ("pista", "tracado", "criada")
+        lista = ttk.Treeview(jan, columns=cols, show="headings", height=8)
+        for c, t, w in (("pista", "Pistas adicionadas por você", 230),
+                        ("tracado", "Traçado", 420),
+                        ("criada", "Adicionada em", 130)):
+            lista.heading(c, text=t)
+            lista.column(c, width=w, anchor="w")
+        lista.pack(fill="both", expand=True, padx=14)
+        rodape = ttk.Frame(jan)
+        rodape.pack(fill="x", padx=14, pady=(6, 12))
+        aviso = ttk.Label(rodape, foreground=MUTED, text="", wraplength=600,
+                          justify="left")
+
+        def mostrar():
+            lista.delete(*lista.get_children())
+            for nome, p in sorted(tracks.pistas_usuario().items()):
+                if p.get("celulas"):
+                    tr = "%.0f m, de %s" % (p.get("comprimento", 0),
+                                            p.get("sessao") or "?")
+                else:
+                    tr = "ainda não: vem da primeira sessão com este nome"
+                lista.insert("", "end", iid=nome, values=(
+                    nome, tr, (p.get("criada_em") or "")[:16].replace("T", " ")))
+
+        def adicionar():
+            nome = " ".join(var_nome.get().split())
+            if not nome:
+                aviso.configure(text="Dê um nome à pista.")
+                return
+            usar = fonte is not None and var_usar.get()
+            ja = tracks.na_lista(nome)
+            if ja and not tracks.e_do_usuario(ja):
+                messagebox.showinfo("Nova pista",
+                                    "\"%s\" já está na lista: escolha no campo "
+                                    "Pista." % ja, parent=jan)
+                return
+            if ja:
+                if not usar:
+                    messagebox.showinfo("Nova pista",
+                                        "\"%s\" já foi adicionada." % ja,
+                                        parent=jan)
+                    return
+                if tracks.tracado_de(ja) and not messagebox.askyesno(
+                        "Nova pista", "\"%s\" já tem traçado. Trocar pelo da "
+                        "sessão aberta?" % ja, parent=jan):
+                    return
+                nome = ja
+            else:
+                perto = tracks.parecidas(nome)
+                if perto and not messagebox.askyesno(
+                        "Nova pista",
+                        "Já está na lista: %s.\n\nÉ outra pista? Adicionar "
+                        "\"%s\" mesmo assim?" % (", ".join(perto[:3]), nome),
+                        parent=jan):
+                    return
+            ref = _volta_tipica(inteiras) if usar else None
+            try:
+                p = tracks.adicionar_pista(
+                    nome, an.tracado(ref, passo=2) if ref else None,
+                    comprimento_m=ref.distancia_m if ref else 0.0,
+                    sessao=os.path.basename(fonte.caminho or "") if ref else "",
+                    substituir=True)
+            except ValueError as exc:
+                messagebox.showwarning("Nova pista", str(exc), parent=jan)
+                return
+            except OSError as exc:
+                messagebox.showerror("Nova pista", "A pista não ficou "
+                                     "guardada: %s" % exc, parent=jan)
+                return
+            nome = p["nome"]
+            self.var_pista.set(nome)
+            self._atualizar_nomes_pista()
+            if ref:
+                fonte.pista = nome
+                if fonte.caminho:
+                    ses.atualizar_metadados(fonte.caminho, pista=nome)
+                med = tracks.medir_voltas(inteiras)
+                tracks.registrar(nome, med["comprimento_m"], med["curvas"],
+                                 an.tracado(ref, passo=2))
+                self._aprender_pista(fonte)
+                self._atualizar_paineis()
+                aviso.configure(text="\"%s\" adicionada com o traçado da sessão "
+                                     "aberta, que passa a ser desta pista. Nas "
+                                     "próximas sessões ela é reconhecida "
+                                     "sozinha." % nome)
+            else:
+                aviso.configure(text="\"%s\" adicionada e já escolhida no campo "
+                                     "Pista: o traçado é guardado ao encerrar a "
+                                     "primeira sessão nela." % nome)
+            mostrar()
+
+        def remover():
+            sel = lista.selection()
+            if not sel:
+                aviso.configure(text="Escolha na lista a pista a remover.")
+                return
+            nome = sel[0]
+            if not messagebox.askyesno(
+                    "Remover pista",
+                    "Tirar \"%s\" da lista? O programa deixa de reconhecê-la "
+                    "pela posição. As sessões gravadas e o mapa dela "
+                    "continuam, e o traçado fica guardado em \"removidas\" "
+                    "no arquivo dados/pistas_usuario.json." % nome, parent=jan):
+                return
+            try:
+                tracks.remover_pista(nome)
+            except OSError as exc:
+                messagebox.showerror("Remover pista", str(exc), parent=jan)
+                return
+            self._atualizar_nomes_pista()
+            aviso.configure(text="\"%s\" saiu da lista." % nome)
+            mostrar()
+
+        ttk.Button(linha, text="Adicionar", style="Accent.TButton",
+                   command=adicionar).pack(side="left")
+        ttk.Button(rodape, text="Remover da lista", command=remover).pack(
+            side="right")
+        aviso.pack(side="left", fill="x", expand=True)
+        campo.bind("<Return>", lambda e: adicionar())
+        campo.focus_set()
+        mostrar()
 
     def _exportar_sessao(self):
         if not self.sessao:

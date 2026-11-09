@@ -170,9 +170,13 @@ def _menu(m) -> list:
 # ---------------------------------------------------------------------------
 def coletar() -> dict:
     import gt7_monitor as gm
-    from gt7 import ui_report
+    from gt7 import tracks, ui_report
     tmp = tempfile.mkdtemp()
     salvo = (gm.CONFIG_PATH, gm.SESSION_DIR, ses.SESSION_DIR, log.DIR_LOGS)
+    # a lista do campo Pista não pode depender das pistas que o piloto
+    # adicionou (dados/pistas_usuario.json)
+    pistas_usuario = tracks.PISTAS_USUARIO
+    tracks.PISTAS_USUARIO = os.path.join(tmp, "pistas_usuario.json")
     avisos = []
     caixas = (gm.messagebox, ui_report.messagebox) if hasattr(ui_report, "messagebox") else (gm.messagebox,)
     originais = {}
@@ -254,6 +258,7 @@ def coletar() -> dict:
         dialogo("anotar", app._anotar_volta)
         dialogo("stints", app._abrir_stints)
         dialogo("mapa", app._abrir_mapa)
+        dialogo("pistas_novas", app._abrir_pistas_novas)
         dialogo("log", app._mostrar_log)
         dialogo("abrir_sessao_salva", app._abrir_sessao_salva)
         v = app._volta_do_item(itens[2])
@@ -268,6 +273,7 @@ def coletar() -> dict:
         for caixa, f, orig in originais.values():
             setattr(caixa, f, orig)
         gm.CONFIG_PATH, gm.SESSION_DIR, ses.SESSION_DIR, log.DIR_LOGS = salvo
+        tracks.PISTAS_USUARIO = pistas_usuario
         if "ativo_orig" in locals():
             log.ativo = ativo_orig
         shutil.rmtree(tmp, ignore_errors=True)

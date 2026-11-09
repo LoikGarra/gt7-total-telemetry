@@ -93,7 +93,10 @@ Para investigar: `GT7_LOG=DEBUG`; o log fica em `logs/`.
   ou toda replay.
 - Reconhecimento de pista: primeiro pela posição (`tracks.identificar_por_posicao`,
   contra `dados/tracados_gt_telemetry.json` — dados de terceiros, MIT, regerar
-  só com `helper/atualizar_tracados.py`); o catálogo é o reserva.
+  só com `helper/atualizar_tracados.py` — e contra as pistas que o piloto
+  adicionou em "Nova pista...", `dados/pistas_usuario.json`); o catálogo é o
+  reserva. Teste que reconhece pista aponta `tracks.PISTAS_USUARIO` (e
+  `tracks.CONHECIDAS`, se encerra sessão) para pasta temporária.
 - PowerShell 5.1: `Set-Content` grava ANSI e `Out-File -Encoding utf8` põe
   BOM (inclusive em mensagem de commit) — usar `-Encoding utf8` com cuidado ou
   escrever pelo Python/Bash.

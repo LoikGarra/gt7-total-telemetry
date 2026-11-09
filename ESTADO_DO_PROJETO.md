@@ -1,6 +1,6 @@
 # Estado do projeto — Telemetria GT7
 
-**Versão atual: 0.12.1 (06/11/2026)** · ramo `main` · GitHub
+**Versão atual: 0.13.0 (09/11/2026)** · ramo `main` · GitHub
 `LoikGarra/gt7-total-telemetry`, privado. O último commit e as etiquetas:
 `git log -1` e `git tag -n1`.
 
@@ -69,16 +69,16 @@ SQLite. Depois analisa essas sessões:
 Comparar, que está **parada**. Os gráficos são desenhados à mão, no Canvas do
 Tk e em SVG no HTML, sem matplotlib.
 
-**Números do código (v0.12.0):** cerca de 20.500 linhas.
+**Números do código (v0.13.0):** cerca de 21.600 linhas.
 
 | Parte | Linhas |
 |---|---|
-| `gt7/`, 18 módulos | ~13.000 |
-| programas da raiz | ~3.450 |
-| `tests/`, 13 arquivos | ~4.070 |
+| `gt7/`, 18 módulos | ~13.150 |
+| programas da raiz | ~3.800 |
+| `tests/`, 14 arquivos | ~4.680 |
 
-São **244 testes automatizados**, todos passando em Python 3.14 (Tk 9.0) e
-em Python 3.13 (Tk 8.6), em cerca de 53 s.
+São **272 testes automatizados**, todos passando em Python 3.14 (Tk 9.0) e
+em Python 3.13 (Tk 8.6), em cerca de 67 s.
 
 **Quem usa:** um piloto de GT7, o usuário, que treina e corre provas online
 (Road Atlanta, Autopolis, Suzuka, Spa 24h, Yas Marina...). Ele abre o
@@ -230,17 +230,17 @@ PS5 ──UDP 33740 (Salsa20)──► client.GT7Client (thread)
 
 | Módulo | Linhas | Para que serve | Principais nomes |
 |---|---|---|---|
-| `__init__.py` | 3 | `__version__ = "0.12.1"` | |
+| `__init__.py` | 3 | `__version__ = "0.13.0"` | |
 | `protocol.py` | 408 | layout binário declarativo dos pacotes A/B/~/C, decifragem, parsing, campos derivados | `Field`, `decrypt`, `encrypt`, `parse`, `decode`, `add_derived`, `decode_flags`, `DecodeError` |
 | `salsa20.py` | 94 | Salsa20 em Python puro, usado quando falta o `pycryptodome` (validado byte a byte contra ele) | |
 | `client.py` | 357 | thread UDP: heartbeat, recepção, decodificação, estatísticas, rodízio C → ~ → B → A no modo `auto` | `GT7Client` |
 | `log.py` | 309 | log em arquivo, rotação de 1 MB × 6, `limitar()` (no máximo 1 linha a cada 30 s no caminho quente, 0,5 µs), ganchos de exceção (sys, threading, Tk) | `configurar`, `obter`, `limitar`, `zerar_limites`, `instalar_hook_tk`, `excecao`, `ler_recente` |
 | `cars.py` | 99 | `car_code` → nome do carro (`dados/cars.csv`, `maker.csv`) | `get`, `name`, `reload` |
-| `session.py` | 917 | sessões, voltas, marcações, SQLite, importar/exportar `.gt7db`, CSV, gravador ao vivo/replay | `CHANNELS`, `FLAGS_VOLTA`, `FLAGS_TIRAM`, `FLAGS_FORA_DO_MODELO`, `Lap`, `Session`, `SessionRecorder`, `salvar`, `carregar`, `marcar_parciais`, `marcar_largadas`, `marcar_incompletas`, `atualizar_voltas`, `atualizar_metadados`, `exportar`, `exportar_csv`, `importar`, `rodas_fora` |
+| `session.py` | 924 | sessões, voltas, marcações, SQLite, importar/exportar `.gt7db`, CSV, gravador ao vivo/replay | `CHANNELS`, `FLAGS_VOLTA`, `FLAGS_TIRAM`, `FLAGS_FORA_DO_MODELO`, `Lap`, `Session`, `SessionRecorder`, `salvar`, `carregar`, `marcar_parciais`, `marcar_largadas`, `marcar_incompletas`, `atualizar_voltas`, `atualizar_metadados`, `exportar`, `exportar_csv`, `importar`, `rodas_fora` |
 | `analysis.py` | 1342 | estatísticas, reamostragem, setores, curvas, térmica, boxes, compostos, stints, G-G, balanço, motor, micro-setores | `estatisticas_volta`, `reamostrar`, `setores`, `detectar_curvas`, `tracado`, `termica_por_ponto`, `resumo_sessao`, `metricas_volta`, `detectar_boxes`, `segmentar_stints`, `identificar_composto`, `aprender_aderencia`, `estimar_composto`, `diagrama_gg`, `balanco_direcao`, `uso_motor`, `fronteiras_microsetores`, `comparar_microsetores` |
-| `tracks.py` | 632 | reconhecer a pista pela posição (85 traçados do gt-telemetry) ou pelo catálogo (`course.csv`); corredor estimado | `identificar_por_posicao`, `identificar`, `catalogo`, `medir_voltas`, `contar_curvas`, `normalizar_nome`, `corredor` |
+| `tracks.py` | 890 | reconhecer a pista pela posição (85 traçados do gt-telemetry e as pistas que o piloto adicionou) ou pelo catálogo (`course.csv`); pistas novas em `dados/pistas_usuario.json`; corredor estimado | `identificar_por_posicao`, `identificar`, `catalogo`, `nomes`, `referencias`, `tracado_de`, `no_tracado`, `adicionar_pista`, `remover_pista`, `celulas_da_volta`, `parecidas`, `medir_voltas`, `contar_curvas`, `normalizar_nome`, `corredor` |
 | `limites.py` | 502 | bordas da pista medidas pela troca de piso sob cada pneu; importa os levantamentos da comunidade (CC0) | `eventos`, `bordas_medidas`, `aplicar`, `importar_comunidade`, `resumo` |
-| `mapa.py` | 1069 | mapa acumulado por pista em `dados/mapas/`: resumo por sessão, montagem com filtros, corredor final | `VERSAO = 1`, `Linha`, `projetar`, `classificar`, `resumir_sessao`, `montar`, `contribuir`, `remontar`, `remover_sessao`, `varrer`, `corredor`, `resumo_texto` |
+| `mapa.py` | 1072 | mapa acumulado por pista em `dados/mapas/`: resumo por sessão, montagem com filtros, corredor final | `VERSAO = 1`, `Linha`, `projetar`, `classificar`, `resumir_sessao`, `montar`, `contribuir`, `remontar`, `remover_sessao`, `varrer`, `corredor`, `resumo_texto` |
 | `estrategia.py` | 1597 | modelo de pneu, regulamento, busca de estratégias, tempo, Monte Carlo, prova por tempo, diagnóstico do treino | ver a seção 10 |
 | `trackgen.py` | 403 | traçados do simulador: de sessão gravada, do catálogo (perfil de curvatura) ou sintético | `de_sessao`, `do_catalogo`, `sintetico`, `resolver` |
 | `ai.py` | 398 | comentário da IA sobre uma comparação (assinatura: `claude -p` por arquivos; API: SDK). **PARADO** | `backends`, `analisar`, `montar_contexto` |
@@ -253,7 +253,7 @@ PS5 ──UDP 33740 (Salsa20)──► client.GT7Client (thread)
 
 | Arquivo | Linhas | Para que serve |
 |---|---|---|
-| `gt7_monitor.py` | 2120 | interface gráfica: `App` com 8 abas; `Bar`, `RpmBar`, `Texto`, `Cartao`, `Led`; `load_config`/`save_config`, que mescla com o arquivo; `ler_estrategia`/`gravar_estrategia`, que guardam por pista |
+| `gt7_monitor.py` | 2458 | interface gráfica: `App` com 8 abas; `Bar`, `RpmBar`, `Texto`, `Cartao`, `Led`; `load_config`/`save_config`, que mescla com o arquivo; `ler_estrategia`/`gravar_estrategia`, que guardam por pista |
 | `gt7_monitor.pyw` | 48 | o mesmo `main()`, aberto pelo `pythonw` sem console; erro antes da janela vai para uma caixa de mensagem e para `logs/abertura.log` |
 | `gt7_relatorio.py` | 122 | relatório HTML pelo terminal (`--listar`, `--excluir`, `--abrir`, `--saida`) |
 | `gt7_console.py` | 148 | captura no terminal: status, `--dump` e `--csv` |
@@ -416,7 +416,7 @@ heartbeats e Hz, e tem o botão **Log**.
 | Aba | O que tem |
 |---|---|
 | **Painel** | leitura ao vivo. 5 cartões (`Cartao`, um canvas cada): velocidade e marcha; conta-giros em segmentos (verde até o alerta, âmbar até o limitador, vermelho depois); barras de pedal; corrida (volta, tempos, posição); motor e combustível; LEDs de flags desenhados no cartão ("Na pista (ao vivo)" fica apagado no replay, por decisão do jogo); pneus; nome do carro. São ~13 widgets no total (eram 121). |
-| **Sessão** | grupo "SESSÃO": Abrir sessão salva..., Importar..., Exportar..., Salvar CSV..., Relatório em HTML. Grupo "PISTA E PNEUS": Pneus / stints..., Mapa da pista..., Limites da comunidade. Campos Pista e Notas. Lista de voltas (duplo clique inclui ou exclui; botão direito marca, anota e salva o CSV da volta), Incluir todas e Excluir todas. |
+| **Sessão** | grupo "SESSÃO": Abrir sessão salva..., Importar..., Exportar..., Salvar CSV..., Relatório em HTML. Grupo "PISTA E PNEUS": Pneus / stints..., Mapa da pista..., Limites da comunidade. Campos Pista (com o botão **Nova pista...**, para pista que não está na lista) e Notas. Lista de voltas (duplo clique inclui ou exclui; botão direito marca, anota e salva o CSV da volta), Incluir todas e Excluir todas. |
 | **Relatório** | o relatório da sessão inteira, desenhado no programa (`PainelSessao`): faixa de números (`Tiles`), tabela volta a volta, traçado sobre o mapa acumulado (cor por velocidade e por acelerador, círculos vermelhos onde houve "pneus fora"), térmica dos pneus, setores e curvas. |
 | **Voltas** | uma volta escolhida num seletor (`PainelVoltas`). **Mapa fixo à esquerda**, num `Panedwindow` com divisória arrastável, e à direita os gráficos de velocidade, pedais, lateral, rotação, temperaturas e balanço, ligados por uma `Sincronia`. Também o diagrama G-G, o balanço, o motor por marcha e os micro-setores. |
 | **Comparar** | volta A × volta B, da mesma sessão ou de sessões da mesma pista: delta acumulado, setores, micro-setores com fronteiras compartilhadas, velocidade, pedais e lateral, temperaturas e curvas. Reamostra a 1 ponto por metro, com zoom e cursor ligados. Caixa da IA, desligada por padrão. |
@@ -553,6 +553,36 @@ Ficam em `analysis.py`. Os resultados por volta vão para um cache
 
 Pistas confirmadas pelo piloto ficam em `dados/pistas_conhecidas.json`, em
 git, com 5 pistas: Autopolis, Road Atlanta, Suzuka, Yas Marina e Spa 24h.
+
+**Pistas novas** (desde a 0.13.0): pista fora da base (lançada depois dela)
+ganha nome e traçado dados pelo piloto, em `dados/pistas_usuario.json`.
+
+- Entra pelo botão "Nova pista..." ao lado do campo Pista, ou por um nome
+  fora da lista digitado no campo (ao encerrar, pergunta).
+- O traçado é uma volta inteira na grade de 16 m, no formato da base
+  (`celulas_da_volta`, sem o vaivém A B A). `referencias()` = base + as do
+  piloto, e `identificar_por_posicao` compara com todas: a pista nova é
+  aceita sozinha, com o nome dado.
+- Vem da sessão aberta (se a posição não a reconhecer como outra pista; a
+  sessão ganha o nome, no arquivo também) ou da primeira sessão encerrada
+  com o nome no campo.
+- Nome da base não vira pista nova; nome parecido avisa (`parecidas`:
+  "SUGO" acha a Sugo). "Remover da lista" move para `removidas`, sem
+  apagar. Arquivo ilegível não é sobrescrito.
+- `tracks.nomes()` (o campo Pista) junta catálogo, traçados da base e as do
+  piloto: 123 nomes sem pistas do piloto (a Sugo é o único traçado da base
+  que o `course.csv` não tem).
+
+**Campo Pista conferido ao encerrar** (`App._conferir_pista_informada`,
+0.13.0). O campo guarda a pista da última sessão, e antes a sessão nova
+ficava com o nome errado e `registrar` sobrescrevia a assinatura da pista
+certa. Agora:
+
+- a posição reconhece outra pista → pergunta se usa a reconhecida;
+- menos da metade das voltas no traçado da informada → pergunta se tira o
+  nome (e segue como se o campo estivesse vazio);
+- nome fora da lista → pergunta se é pista nova;
+- pista nova sem traçado ainda → guarda o traçado sem perguntar.
 
 ### Limites medidos pelos pneus (`limites.py`, desde a 0.3.0)
 
@@ -868,6 +898,7 @@ dentro da amostra**.
 | `tracados_gt_telemetry.json`, `LICENCA-gt-telemetry.txt` | 85 traçados de referência (zetetos/gt-telemetry, MIT). Regerar só com `helper/atualizar_tracados.py` |
 | `limites_pistas.json` | legado da 0.3.0: pontos de borda e levantamentos importados. O mapa acumulado substituiu o uso principal |
 | `pistas_conhecidas.json` | assinaturas das pistas confirmadas (5) |
+| `pistas_usuario.json` | pistas adicionadas pelo piloto (0.13.0): nome, traçado em células de 16 m, de que sessão saiu, e as removidas. Criado sozinho; ainda não existe |
 | `aderencia_pneus.json` | G lateral aprendido por carro, pista e composto |
 
 **Fora do git** (`.gitignore`): `gt7_config.json`, `sessoes/`, `logs/`,
@@ -961,11 +992,12 @@ O git começa na 0.1.0. Antes dele, as entradas datadas do CHANGELOG (05 a
 | 0.11.0 | 06/11 | Estratégia para prova por tempo | `Corrida(duracao_s)`; `enumerar_por_tempo`; `_Tabelas`; `monte_carlo_tempo`; critério do tempo equivalente (o 1º critério, a distância no zero, estava errado); término pela moda de voltas; campos "Prova por" e "Duração (min)" | 227 |
 | 0.12.0 | 06/11 | A conta decide quantas paradas | campo "Paradas no máximo" removido; busca por conjunto de pneus + programação dinâmica k-best; sobe paradas até piorar duas vezes (teto 30); prova por tempo reaproveita a busca (saíram `_plano_por_tempo`, `_prefixos`, `_primeira_passagem`); finalistas variadas; descrição curta na tabela; inventário regravado (só perdeu os 2 itens removidos de propósito) | 237 → 238 |
 | 0.12.1 | 06/11 | "Mapear limites" perdia a sessão inteira | pergunta "o mapeamento está funcional?": o modo nunca tinha rodado com dado real. **Defeito:** ao encerrar, o detector de box (mais de 10 s abaixo de 60 km/h) marcava as voltas lentas de mapeamento como "box", e o mapa as tirava: a sessão inteira ficava fora ("sem volta inteira livre"). Agora o box que é **só trecho lento** (`so_lento`) não conta numa volta de mapeamento; reabastecer ou trocar pneu continua contando. `mapa.VERSAO` não mudou | 244 |
+| 0.13.0 | 09/11 | Pista nova, com o nome dado pelo piloto | pergunta "e a SUGO, ou uma pista que não está na lista?": a Sugo já era reconhecida pela posição, só não estava no campo Pista (`nomes()` agora junta catálogo, traçados da base e as do piloto). **Pista nova:** nome + traçado de uma volta na grade de 16 m (`adicionar_pista`, `dados/pistas_usuario.json`), reconhecida pela posição daí em diante; botão "Nova pista...". **Campo Pista conferido** ao encerrar (antes, campo esquecido gravava a sessão com a pista errada e sobrescrevia a assinatura da certa). `nome_padrao` sem `<>:"/\|?*` (com ":" a sessão ia para um fluxo alternativo do NTFS e sumia da lista). Inventário regravado | 272 |
 
 Há também o commit `e9a1828`, "Dados aprendidos em Suzuka, Spa e Yas Marina
 (até 04/11)", só com dados: não sobe versão.
 
-### Pedidos do usuário nesta fase (05–06/11) e como foram atendidos
+### Pedidos do usuário nesta fase (05–09/11) e como foram atendidos
 
 1. **"Otimize a fluidez, transições entre abas lentas"** → 0.8.1.
 2. **Vídeo do Traces: acompanhar o cursor no mapa com boa resolução dos
@@ -977,13 +1009,20 @@ Há também o commit `e9a1828`, "Dados aprendidos em Suzuka, Spa e Yas Marina
 5. **"O usuário só diz o mínimo de paradas e os pneus obrigatórios; quantas
    paradas, o programa calcula"** → 0.12.0.
 6. **"Resuma toda a integralidade do programa..."** → este arquivo.
+7. **"O recurso de mapeamento da pista está devidamente funcional?"** →
+   0.12.1 (não estava: a sessão de mapeamento inteira podia ficar fora do
+   mapa).
+8. **"Pistas que não estão na lista, como a SUGO: o programa reconhece?
+   Se não, implemente adicionar manualmente"** → 0.13.0. A Sugo já era
+   reconhecida pela posição, só não aparecia no campo; pista de fato nova
+   ganhou o "Nova pista...".
 
 ---
 
 ## 15. Testes automatizados
 
-`python -m unittest discover -s tests -v`: só biblioteca padrão, **244
-testes**, ~55 s, passando no 3.14 e no 3.13. Os testes com Tk abrem janelas
+`python -m unittest discover -s tests -v`: só biblioteca padrão, **272
+testes**, ~67 s, passando no 3.14 e no 3.13. Os testes com Tk abrem janelas
 reais, escondidas. As sessões são montadas em memória ou em pastas
 temporárias; **nenhum teste toca em `sessoes/`**.
 
@@ -991,6 +1030,7 @@ temporárias; **nenhum teste toca em `sessoes/`**.
 |---|---|---|
 | `test_estrategia.py` | 64 | o motor da estratégia |
 | `test_graficos.py` | 32 | `decimar`, `Sincronia`, gráficos, mapa, aba Voltas |
+| `test_pistas_novas.py` | 28 | pistas novas, campo Pista conferido ao encerrar, janela "Nova pista", nome do arquivo |
 | `test_tema.py` | 24 | paleta, imagens, tema, Painel leve |
 | `test_ui_estrategia.py` | 22 | a aba Estratégia com Tk real |
 | `test_tracks.py` | 19 | reconhecimento de pista |
@@ -1180,6 +1220,40 @@ temporárias; **nenhum teste toca em `sessoes/`**.
     - `ao_contrario_sem_versao_invertida_nao_e_aceito`;
     - `variantes_quase_iguais_pedem_confirmacao`;
     - `pouco_dado_nao_decide`.
+  - O módulo aponta `PISTAS_USUARIO` para um arquivo que não existe: só a
+    base conta.
+- **`test_pistas_novas.py`** (0.13.0; tudo em pasta temporária)
+  - `PistasNovas`:
+    - `fora_da_base_nao_e_reconhecida_ate_ser_adicionada`;
+    - `sessao_seguinte_com_outro_tracado_continua_reconhecida`;
+    - `ao_contrario_nao_e_aceita`;
+    - `so_o_nome_entra_na_lista_sem_reconhecer`;
+    - `nome_da_base_nao_vira_pista_nova`;
+    - `sugo_esta_na_lista_e_o_nome_curto_acha_ela`;
+    - `lista_sem_nomes_repetidos`;
+    - `pistas_da_base_continuam_reconhecidas`;
+    - `celulas_sem_vaivem`;
+    - `volta_fechada_nao_repete_a_largada_no_fim`;
+    - `ja_tem_tracado_so_troca_com_substituir`;
+    - `volta_curta_nao_vira_tracado`;
+    - `remover_guarda_o_tracado_em_removidas`;
+    - `arquivo_ilegivel_nao_e_sobrescrito`;
+    - `falha_ao_gravar_sobe_e_vai_para_o_log`;
+    - `mapa_confere_a_sessao_contra_o_tracado_da_pista_nova`.
+  - `NomeDoArquivo`: `nome_de_pista_vira_nome_de_arquivo_valido`.
+  - `AoEncerrarASessao` (o `_detectar_pista` de verdade num monitor falso):
+    - `nome_novo_digitado_vira_pista_nova_com_o_tracado`;
+    - `nome_novo_recusado_fica_so_na_sessao`;
+    - `pista_adicionada_antes_aprende_sem_perguntar`;
+    - `sessao_seguinte_reconhece_sozinha`;
+    - `campo_esquecido_com_a_pista_anterior`;
+    - `campo_com_a_pista_anterior_mantida_se_o_piloto_quiser`;
+    - `nome_curto_de_pista_da_base_vira_o_nome_da_base`;
+    - `pista_da_base_certa_nao_pergunta_nada`.
+  - `JanelaNovaPista` (o monitor de verdade):
+    - `com_a_sessao_aberta_guarda_o_tracado_e_a_pista_da_sessao`;
+    - `sem_sessao_guarda_so_o_nome`;
+    - `nome_que_ja_esta_na_lista`.
 - **`test_limites.py`**
   - `Piso`: `letra_g_e_fora_da_pista` (a regressão da 0.3.0),
     `sessao_antiga_recalcula_fora`, `tipo_da_troca`.
@@ -1353,7 +1427,12 @@ impreciso, aproximado ou faltando.
     bordas, use "Seguir o carro" ou o zoom.
 13. **Reconhecimento pela posição:** 14 dos 85 traçados (variantes quase
     iguais, como Spa e Spa 24h) pedem confirmação, porque diferem menos que
-    a grade de 16 m. Sugo não está no `course.csv`.
+    a grade de 16 m. Sugo não está no `course.csv` (desde a 0.13.0 aparece
+    no campo Pista mesmo assim).
+    - Pista nova (0.13.0): o traçado é uma volta só do piloto. Percorrida
+      ao contrário, não vira versão invertida (pede confirmação); e uma
+      variante nova quase igual a uma da base pode não ter folga e pedir
+      confirmação, como as 14 acima.
 14. **Simulador com pista do catálogo:** o desenho não é o do circuito real
     (o catálogo não tem geometria).
 
@@ -1385,8 +1464,8 @@ impreciso, aproximado ou faltando.
     diz "(T/C/D)". O certo é T/C/**G**. Só o comentário está errado; o
     código usa `rodas_fora` corretamente.
 22. **O CHANGELOG da 0.12.0 diz 237 testes,** mas naquela versão a bateria
-    rodava 238 (conferido em 06/11/2026, nos dois Pythons). Na 0.12.1 são
-    244.
+    rodava 238 (conferido em 06/11/2026, nos dois Pythons). Na 0.12.1 eram
+    244; na 0.13.0, 272.
 23. **Sessões de simulador antigas** (antes da correção do `sway`, set/2026)
     mostram balanço sem sentido. Regravar se for usá-las.
 
@@ -1421,6 +1500,9 @@ As do `CLAUDE.md` e do README, em ordem de valor para o piloto:
    mapeamento; a 0.12.1 foi conferida com sessões sintéticas): na primeira
    sessão de verdade, conferir o que a janela "Mapa da pista..." diz.
 8. **Descoberta do console por broadcast.**
+9. **Pista nova com dado real:** a 0.13.0 foi conferida com pistas
+   sintéticas e com o traçado da Sugo da base. Na primeira pista fora da
+   lista, conferir que a segunda sessão nela é reconhecida sozinha.
 
 ---
 
@@ -1443,6 +1525,7 @@ gm.CONFIG_PATH = os.path.join(tmp, "c.json")          # com "{}" dentro
 gm.SESSION_DIR = ses.SESSION_DIR = os.path.join(tmp, "sessoes")
 limites.ARQUIVO = os.path.join(tmp, "limites.json")
 tracks.CONHECIDAS = os.path.join(tmp, "pistas_conhecidas.json")
+tracks.PISTAS_USUARIO = os.path.join(tmp, "pistas_usuario.json")  # 0.13.0
 mapa.PASTA = os.path.join(tmp, "mapas")               # o mapa acumulado também
 analysis.ARQ_ADERENCIA = os.path.join(tmp, "aderencia.json")
 shutil.copy(origem, copia)                            # NUNCA a sessão original

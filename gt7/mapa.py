@@ -451,15 +451,9 @@ def _comparar(linha: Sequence[Sequence[float]], ref: Linha) -> Dict[str, float]:
 def _no_tracado_conhecido(pista: str, linha: Sequence[Sequence[float]]
                           ) -> Optional[float]:
     """Fração da linha que cai no traçado de referência da pista (a até uma
-    célula de 16 m), ou None se a base não tem esta pista."""
-    alvo = tracks.normalizar_nome(pista)
-    for t in tracks.tracados():
-        if tracks.normalizar_nome(t["nome"]) == alvo:
-            dentro = sum(1 for p in linha
-                         if any(c in t["conjunto"]
-                                for c in tracks._vizinhas(tracks.celula(p[0], p[1]))))
-            return dentro / float(max(1, len(linha)))
-    return None
+    célula de 16 m), ou None se a pista não tem traçado — nem na base, nem
+    entre as que você adicionou."""
+    return tracks.no_tracado(pista, [linha])
 
 
 def _filtrar_bordas(por_k: List[List[float]]
