@@ -61,6 +61,13 @@ CHANNEL_NAMES = [c[0] for c in CHANNELS]
 # linear, e isso roda centenas de milhares de vezes ao montar um relatório.
 CHANNEL_IDX = {nome: i for i, nome in enumerate(CHANNEL_NAMES)}
 
+# Compostos de pneu do GT7. O protocolo não informa o pneu: é você quem
+# rotula o stint (aba Sessão) ou digita o pneu na aba Estratégia.
+PNEUS = ["Comfort Hard", "Comfort Medium", "Comfort Soft",
+         "Sports Hard", "Sports Medium", "Sports Soft",
+         "Racing Hard", "Racing Medium", "Racing Soft",
+         "Intermediate", "Heavy Wet", "Dirt"]
+
 # Marcações que você pode pôr numa volta para o relatório tratá-la direito.
 FLAGS_VOLTA = {
     "box": "parada nos boxes",

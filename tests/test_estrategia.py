@@ -788,5 +788,216 @@ class ProvaPorTempo(unittest.TestCase):
                                                   _modelos_das_fotos(), n_mc=100))
 
 
+class PneuDigitado(unittest.TestCase):
+    """0.14.0: pneu sem treino, com o tempo de volta digitado pelo piloto."""
+
+    def test_e_constante_e_sem_incerteza_de_ajuste(self):
+        m = est.modelo_manual(MEDIO, 88.5, consumo_l_volta=2.4, sigma=0.2)
+        for k in (0, 5, 30):
+            self.assertAlmostEqual(est.prever(m, k, 50.0), 88.5)
+            self.assertEqual(est.erro_previsao(m, k), 0.0)
+        self.assertEqual(est.sortear_coeficientes(m, random.Random(1)), [88.5])
+        self.assertEqual(est.degradacao_por_volta(m, 3), 0.0)
+
+    def test_no_lugar_do_treino_da_a_mesma_conta(self):
+        # o médio das fotos é constante: digitar a média dele tem de dar o
+        # mesmo tempo que o treino (2390,268 s em 27 voltas)
+        treino = _modelos_das_fotos()
+        m = {MACIO: treino[MACIO],
+             MEDIO: est.modelo_manual(MEDIO, treino[MEDIO]["media_s"], 2.4)}
+        b = est.tempo_determinista({"stints": [(MEDIO, 27)]}, _corrida_das_fotos(), m)
+        self.assertAlmostEqual(b["tempo_s"], 2390.268, places=2)
+        res = est.avaliar(_corrida_das_fotos(), m, n_mc=300, semente=7)
+        self.assertEqual(sorted(n for _c, n in res["melhor"]["stints"]), [13, 14])
+        self.assertTrue(all(c == MACIO for c, _n in res["melhor"]["stints"]))
+        self.assertIsNotNone(_achar(res, [(MEDIO, 27)]))
+
+    def test_so_pneus_digitados(self):
+        m = {MACIO: est.modelo_manual(MACIO, 86.0, 3.0),
+             MEDIO: est.modelo_manual(MEDIO, 87.0, 3.0)}
+        c = est.Corrida(30, perda_pit_s=25.0, variacao_pit_s=0.0,
+                        queda_pneu={MACIO: (5, 0.4)})
+        res = est.avaliar(c, m, n_mc=200, semente=3)
+        self.assertNotIn("erro", res)
+        self.assertTrue(any("tempo digitado" in n for n in res["notas"]))
+        self.assertTrue(any("Sem oscilação medida" in n for n in res["notas"]))
+        # nenhum aviso de "o treino foi até a volta 1"
+        self.assertFalse(any("o treino foi até" in a for a in res["avisos"]))
+        self.assertFalse(any("volta(s) de treino" in a for a in res["avisos"]))
+
+    def test_queda_vida_e_desgaste_valem_para_o_digitado(self):
+        m = {MACIO: est.modelo_manual(MACIO, 86.0, 2.0)}
+        c = est.Corrida(20, queda_pneu={MACIO: (10, 0.3)}, vida_pneu={MACIO: 12})
+        a = est.tempo_determinista({"stints": [(MACIO, 12)]}, c, m)["voltas_s"]
+        # voltas 10, 11 e 12 do jogo: +0,3 +0,6 +0,9
+        self.assertAlmostEqual(a, 12 * 86.0 + 1.8, places=6)
+        c2 = est.Corrida(20, queda_pneu={MACIO: (10, 0.3)}, vida_pneu={MACIO: 12},
+                         mult_desgaste=2.0)
+        self.assertEqual(est._tetos_por_composto(c2, m, [MACIO], 20)[MACIO], 6)
+        b = est.tempo_determinista({"stints": [(MACIO, 6)]}, c2, m)["voltas_s"]
+        # com desgaste ×2 a prova anda de 2 em 2 voltas do pneu: a 6ª volta é
+        # a 11ª do pneu (+0,6); a 10ª (+0,3) cai entre duas voltas da prova
+        self.assertAlmostEqual(b, 6 * 86.0 + 0.6, places=6)
+
+    def test_obrigatorio_digitado_conta(self):
+        m = {MACIO: est.modelo_manual(MACIO, 86.0, 2.0),
+             MEDIO: est.modelo_manual(MEDIO, 87.0, 2.0)}
+        res = est.avaliar(est.Corrida(20, compostos_obrigatorios=[MEDIO]), m,
+                          n_mc=100)
+        self.assertIn(MEDIO, [c for c, _n in res["melhor"]["stints"]])
+
+
+def _modelos_com_combustivel(consumos, r):
+    """Dois stints por pneu, com tanque cheio e baixo: o ajuste separa o
+    pneu do combustível (o tanque passa a pesar no tempo)."""
+    sess = []
+    for nome, (base, consumo) in consumos.items():
+        sess.append(_sessao(nome, [base + 0.05 * k + r.gauss(0, 0.03)
+                                   for k in range(8)], tanque=100.0, consumo=consumo))
+        sess.append(_sessao(nome, [base - 1.2 + 0.05 * k + r.gauss(0, 0.03)
+                                   for k in range(8)], tanque=30.0, consumo=consumo))
+    return est.modelos_das_sessoes(sess)
+
+
+def _forca_bruta_inicial(corrida, modelos, teto):
+    """Como `_forca_bruta`, com o 1º stint limitado pelo combustível inicial:
+    todas as sequências (a ordem agora importa) e todas as divisões."""
+    import itertools
+    compostos = list(modelos)
+    tetos = est._tetos_por_composto(corrida, modelos, compostos, corrida.voltas)
+    primeiro = est._tetos_primeiro(corrida, modelos, tetos)
+    melhor = float("inf")
+    for p in range(corrida.paradas_min, teto + 1):
+        for combo in itertools.product(compostos, repeat=p + 1):
+            if corrida.compostos_obrigatorios and not all(
+                    c in combo for c in corrida.compostos_obrigatorios):
+                continue
+            limites = [primeiro[combo[0]]] + [tetos[c] for c in combo[1:]]
+            if limites[0] < 1:
+                continue
+            for div in est._divisoes(corrida.voltas, p + 1, 1, limites):
+                t = est.tempo_determinista({"stints": list(zip(combo, div))},
+                                           corrida, modelos)["tempo_s"]
+                melhor = min(melhor, t)
+    return melhor
+
+
+class CombustivelInicial(unittest.TestCase):
+    """0.14.0: o carro larga com o combustível que o evento fixa."""
+
+    def test_sem_ele_nada_muda(self):
+        c = _corrida_das_fotos()
+        self.assertIsNone(c.combustivel_inicial_l)
+        self.assertNotIn("larga com", c.resumo())
+        self.assertIsNone(est.Corrida(10, combustivel_inicial_l=0).combustivel_inicial_l)
+
+    def test_maior_que_o_tanque_fica_no_tanque(self):
+        c = est.Corrida(10, tanque_l=50.0, combustivel_inicial_l=80.0)
+        self.assertEqual(c.combustivel_inicial_l, 50.0)
+        self.assertIn("larga com 50 L", c.resumo())
+
+    def test_limita_o_primeiro_stint(self):
+        # macio a 3,2 L/volta: 20 L dão 6 voltas; sem isso, 14 + 13
+        m = _modelos_das_fotos()
+        res = est.avaliar(_corrida_das_fotos(combustivel_inicial_l=20.0,
+                                             paradas_max=None), m,
+                          n_mc=300, semente=7)
+        for e in res["finalistas"]:
+            c0, n0 = e["stints"][0]
+            self.assertLessEqual(n0, {MACIO: 6, MEDIO: 8}[c0], e["stints"])
+        self.assertEqual(res["melhor"]["stints"][0], (MACIO, 6))
+        self.assertTrue(any(n.startswith("Larga com 20 L: dá 6 volta(s) de "
+                                         "Racing Soft") for n in res["notas"]))
+
+    def test_a_ordem_passa_a_importar(self):
+        # 40 L: o macio só abre 12 voltas, e a vida dele é 14 — abrir com o
+        # médio (16 voltas) ganha de três stints de macio
+        m = _modelos_das_fotos()
+        res = est.avaliar(_corrida_das_fotos(combustivel_inicial_l=40.0,
+                                             paradas_max=None), m,
+                          n_mc=300, semente=7)
+        self.assertEqual(res["melhor"]["stints"][0][0], MEDIO)
+        self.assertEqual(len(res["melhor"]["stints"]), 2)
+
+    def test_que_nao_da_uma_volta_explica(self):
+        m = _modelos_das_fotos()
+        res = est.avaliar(_corrida_das_fotos(combustivel_inicial_l=2.0), m, n_mc=50)
+        self.assertIn("combustível inicial", res["erro"])
+
+    def test_sobra_desconta_do_abastecimento(self):
+        m = {MACIO: est.modelo_manual(MACIO, 86.0, 2.0)}
+        kw = dict(perda_pit_s=20.0, reabastece_l_por_s=2.0, variacao_pit_s=0.0)
+        plano = {"stints": [(MACIO, 5), (MACIO, 5)]}
+        # sem combustível inicial: abastece os 12 L do 2º stint (6 s)
+        a = est.tempo_determinista(plano, est.Corrida(10, **kw), m)
+        self.assertAlmostEqual(a["paradas_s"][0], 26.0)
+        # larga com 20 L: sobram 10, abastece 2 (1 s)
+        b = est.tempo_determinista(plano, est.Corrida(
+            10, combustivel_inicial_l=20.0, **kw), m)
+        self.assertAlmostEqual(b["paradas_s"][0], 21.0)
+        # larga com 40 L: sobram 30, não abastece nada
+        c = est.tempo_determinista(plano, est.Corrida(
+            10, combustivel_inicial_l=40.0, **kw), m)
+        self.assertAlmostEqual(c["paradas_s"][0], 20.0)
+
+    def test_tanque_cheio_pesa_quando_o_ajuste_separa(self):
+        m = _modelos_com_combustivel({MACIO: (86.0, 3.0)}, random.Random(2))
+        self.assertTrue(m[MACIO]["combustivel_separavel"])
+        self.assertGreater(est.ganho_por_litro(m[MACIO]), 0.0)
+        plano = {"stints": [(MACIO, 5)]}
+        leve = est.tempo_determinista(plano, est.Corrida(5), m)["tempo_s"]
+        pesado = est.tempo_determinista(plano, est.Corrida(
+            5, combustivel_inicial_l=100.0), m)["tempo_s"]
+        # larga com 100 L em vez dos 18 que precisa
+        esperado = 5 * (100.0 - 18.0) * est.ganho_por_litro(m[MACIO])
+        self.assertAlmostEqual(pesado - leve, esperado, places=6)
+
+    def test_igual_a_forca_bruta(self):
+        # a ordem importa e o 2º stint depende do 1º (o que sobrou): a busca
+        # tem de achar o mesmo ótimo que testar todas as sequências.
+        # Medido fora do teste com 30 casos: diferença zero em todos.
+        r = random.Random(5)
+        for caso in range(10):
+            pneus = {MACIO: (86 + r.random(), r.choice([2.0, 3.0, 4.5])),
+                     MEDIO: (87.5 + r.random(), r.choice([2.0, 3.0]))}
+            if caso % 4 == 0:
+                pneus[DURO] = (89 + r.random(), 2.5)
+            m = _modelos_com_combustivel(pneus, r)
+            voltas = r.randint(5, 6 if DURO in pneus else 9)
+            kw = dict(perda_pit_s=r.choice([5.0, 15.0, 30.0]),
+                      tanque_l=r.choice([40.0, 100.0]),
+                      reabastece_l_por_s=r.choice([0.0, 2.0]),
+                      queda_pneu={MACIO: (r.randint(1, 4), r.choice([0.3, 0.8])),
+                                  MEDIO: (r.randint(2, 6), 0.2)},
+                      paradas_min=r.choice([0, 0, 1]),
+                      combustivel_inicial_l=r.choice([6.0, 10.0, 15.0, 25.0, 40.0]))
+            c = est.Corrida(voltas, **kw)
+            cands = est.enumerar(c, m)
+            if not cands:
+                continue
+            achado = min(est.tempo_determinista(e, c, m)["tempo_s"] for e in cands)
+            teto = min(max(e["paradas"] for e in cands) + 1, voltas - 1)
+            self.assertAlmostEqual(achado, _forca_bruta_inicial(c, m, teto),
+                                   places=6, msg=kw)
+
+    def test_prova_por_tempo(self):
+        m = _modelos_das_fotos()
+        res = est.avaliar(_corrida_das_fotos(duracao_s=2400.0,
+                                             combustivel_inicial_l=20.0,
+                                             paradas_max=None), m,
+                          n_mc=200, semente=5)
+        self.assertNotIn("erro", res)
+        for e in res["finalistas"]:
+            c0, n0 = e["stints"][0]
+            self.assertLessEqual(n0, {MACIO: 6, MEDIO: 8}[c0])
+            self.assertEqual(e["determinista"]["voltas"],
+                             sum(n for _c, n in e["stints"]))
+
+    def test_digitado_sem_consumo_avisa(self):
+        m = {MACIO: est.modelo_manual(MACIO, 86.0)}
+        res = est.avaliar(est.Corrida(10, combustivel_inicial_l=20.0), m, n_mc=50)
+        self.assertTrue(any("sem consumo conhecido" in a for a in res["avisos"]))
+
+
 if __name__ == "__main__":
     unittest.main()

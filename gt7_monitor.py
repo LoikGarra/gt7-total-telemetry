@@ -50,10 +50,7 @@ from gt7.client import GT7Client
 _reg = log.obter("monitor")
 
 # compostos de pneu do GT7 (o protocolo não informa: é você quem escolhe)
-PNEUS = ["Comfort Hard", "Comfort Medium", "Comfort Soft",
-         "Sports Hard", "Sports Medium", "Sports Soft",
-         "Racing Hard", "Racing Medium", "Racing Soft",
-         "Intermediate", "Heavy Wet", "Dirt"]
+PNEUS = ses.PNEUS
 
 # --------------------------------------------------------------------------
 # aparencia: cores e fontes vêm do tema (gt7/tema.py); os nomes curtos de

@@ -115,7 +115,12 @@ Para investigar: `GT7_LOG=DEBUG`; o log fica em `logs/`.
   equivalente (`_pontos`). Quantas paradas a CONTA decide (`enumerar`, busca
   por conjunto de pneus + programação dinâmica, sobe paradas até piorar duas
   vezes); o piloto só dá o mínimo e os pneus obrigatórios — não voltar a pedir
-  máximo de paradas.
+  máximo de paradas. Pneu sem treino pode ser digitado (`modelo_manual`,
+  constante). Com combustível inicial fixado, a ordem importa: cada pneu
+  abre a prova, e o 2º stint depende do 1º (a sobra) — a programação
+  dinâmica continua exata pelo `usado`; conferir contra a força bruta se
+  mexer. Os multiplicadores (consumo ×, desgaste ×) ficam: são aplicados ao
+  que foi medido no treino (supõem treino a ×1).
 - Mapa da pista (`gt7/mapa.py`): acumula todas as sessões de cada pista em
   `dados/mapas/` (fora do git). O resumo de cada sessão não depende das
   outras; mudou o que entra nele, suba `mapa.VERSAO` (refaz ao abrir a

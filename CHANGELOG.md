@@ -12,6 +12,91 @@ etiqueta `vX.Y.Z` com o resumo dela (`git tag -n9` lista todas).
 
 ---
 
+## 0.14.0 — 09/11/2026 — Pneu digitado e combustível inicial na estratégia
+
+Três pedidos do piloto: digitar o pneu e o tempo de volta à mão; considerar
+o combustível inicial (1 a 100 L); e a pergunta "os multiplicadores de
+consumo e desgaste entram na conta ou são só aprendizado? Se for só
+aprendizado, tire, porque a tocada também muda o consumo e o desgaste".
+
+**Os multiplicadores ficam: entram na conta.** Não são aprendizado — o
+motor os aplica ao que foi MEDIDO no treino, com a tocada do piloto:
+`consumo × mult_consumo` (voltas por tanque, combustível do stint,
+abastecimento) e `idade = volta × mult_desgaste` (a curva do pneu medida
+no treino, a vida e a queda informadas encolhem na mesma proporção). A
+tocada continua lá: o que se multiplica é o consumo e o desgaste dele. O
+risco é a referência: o motor supõe treino a ×1, então quem treina no
+lobby da prova (com os mesmos multiplicadores) tem de deixar 1, senão conta
+duas vezes. Isso não estava escrito em lugar nenhum; agora está na nota da
+aba, no README e no comentário da `Corrida`.
+
+**Pneu digitado** (`estrategia.modelo_manual`, quadro "Pneus digitados (sem
+treino)" na aba). O piloto escolhe o pneu, digita o tempo de volta
+(1:38.500, 1:38,5 ou 98,5) e, se quiser, o consumo. Vira um modelo
+constante, sem incerteza de ajuste (`inv` vazio) e sem piso de melhor
+volta; a piora vem da queda e da vida da tabela de pneus, onde ele aparece
+como os treinados (obrigatório, vida, queda; a curva diz "digitado"). Os
+multiplicadores valem para ele como para o treino.
+
+- Consumo vazio = a média do treino dos outros pneus (o carro é o mesmo);
+  oscilação volta a volta = a média do treino, ou nenhuma sem treino — e a
+  nota diz que aí a faixa do Monte Carlo sai estreita demais.
+- Pneu que já tem treino nas sessões escolhidas não pode ser digitado: o
+  cálculo recusa e diz qual (enquanto se digita, vira aviso e a linha fica
+  de fora). Duas linhas do mesmo pneu, tempo inválido, pneu vazio: idem.
+- Digitar a média do médio das fotos (88,5284 s, 2,4 L) no lugar do treino
+  dá a mesma conta: 27 voltas de médio em 2390,27 s, e a melhor continua
+  13 + 14 de macio.
+- Os avisos de treino ("o treino foi até a volta N", "só N voltas de
+  treino") não valem para o digitado; no lugar, uma nota diz o que a conta
+  supõe dele.
+- Dá para calcular só com pneus digitados, sem sessão aberta. O que se
+  digita sem sessão fica guardado sob a pista "" e volta ao abrir o
+  programa (`mostrar(None)` lê essas preferências só na primeira vez;
+  começar a gravar não apaga o que está na tela).
+
+**Combustível inicial** (`Corrida(combustivel_inicial_l=...)`, campo
+"Combustível inicial (L)", 1 a 100 e até o tanque; vazio = como antes, o
+carro larga com o que o 1º stint precisa). O campo existia na `Corrida` mas
+nada o usava.
+
+- O 1º stint larga com esses litros: não vai além do que eles dão
+  (`_tetos_primeiro`), e o tanque cheio pesa nas voltas quando o ajuste
+  separou o efeito do combustível.
+- O que sobra no tanque desconta do abastecimento da 1ª parada
+  (`_litros_da_parada`); se sobrar mais do que o 2º stint precisa, ele larga
+  com a sobra (`_bordo_na_largada`) — não se tira combustível na parada.
+- **A ordem passa a importar**, e a busca por conjunto de pneus da 0.12.0
+  supunha o contrário. Com o combustível inicial, cada pneu do conjunto é
+  testado abrindo a prova; os stints seguintes continuam sem ordem. O custo
+  do 2º stint depende de quantas voltas o 1º fez (a sobra), e a programação
+  dinâmica continua exata: `_melhores_divisoes` passa `usado` ao custo, e no
+  2º stint `usado` é exatamente as voltas do 1º. Igual à força bruta (todas
+  as sequências, todas as divisões) em 30 casos sorteados, com tanque,
+  abastecimento por litro e combustível separável variando: diferença zero.
+- Sem combustível inicial, o caminho é o de antes (uma ordem por conjunto):
+  o cenário das fotos e os 64 testes da estratégia dão o mesmo resultado.
+
+| Fotos de 25/10 (macio 3,2 L/volta, vida 14; médio 2,4 L) | Melhor | Tempo |
+|---|---|---|
+| sem combustível inicial | 13 → 14 macio | 39:39.9 |
+| larga com 60 L (18 voltas de macio) | 13 → 14 macio | 39:39.9 |
+| larga com 40 L (12 de macio, 16 de médio) | 13 médio → 14 macio | 40:01.6 |
+| larga com 20 L (6 de macio) | 6 → 11 → 10 macio | 40:07.0 |
+
+A nota do resultado diz quantas voltas o combustível inicial dá ao pneu que
+abre a prova; pneu sem consumo conhecido (digitado sem consumo e sem treino)
+não tem como ser limitado, e um aviso diz isso. Prova por tempo: o mesmo,
+em `_simular_tempo`.
+
+`PNEUS` (os compostos do GT7) passou do monitor para `session.py`, para a
+aba usar a mesma lista. Inventário da interface regravado: o campo
+"Combustível inicial (L)", o quadro "Pneus digitados (sem treino)" e o
+botão "+ Digitar pneu"; o quadro de pneus virou "Pneus (do treino e
+digitados)". Nada sumiu. 25 testes novos (15 do motor, 10 da aba).
+
+---
+
 ## 0.13.0 — 09/11/2026 — Pista nova, com o nome dado pelo piloto
 
 Pergunta do piloto: e as pistas que não estão na lista, como a SUGO, ou uma

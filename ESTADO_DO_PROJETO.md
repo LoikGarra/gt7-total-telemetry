@@ -1,6 +1,6 @@
 # Estado do projeto — Telemetria GT7
 
-**Versão atual: 0.13.0 (09/11/2026)** · ramo `main` · GitHub
+**Versão atual: 0.14.0 (09/11/2026)** · ramo `main` · GitHub
 `LoikGarra/gt7-total-telemetry`, privado. O último commit e as etiquetas:
 `git log -1` e `git tag -n1`.
 
@@ -69,16 +69,16 @@ SQLite. Depois analisa essas sessões:
 Comparar, que está **parada**. Os gráficos são desenhados à mão, no Canvas do
 Tk e em SVG no HTML, sem matplotlib.
 
-**Números do código (v0.13.0):** cerca de 21.600 linhas.
+**Números do código (v0.14.0):** cerca de 22.400 linhas.
 
 | Parte | Linhas |
 |---|---|
-| `gt7/`, 18 módulos | ~13.150 |
+| `gt7/`, 18 módulos | ~13.550 |
 | programas da raiz | ~3.800 |
-| `tests/`, 14 arquivos | ~4.680 |
+| `tests/`, 14 arquivos | ~5.030 |
 
-São **272 testes automatizados**, todos passando em Python 3.14 (Tk 9.0) e
-em Python 3.13 (Tk 8.6), em cerca de 67 s.
+São **297 testes automatizados**, todos passando em Python 3.14 (Tk 9.0) e
+em Python 3.13 (Tk 8.6), em cerca de 80 s.
 
 **Quem usa:** um piloto de GT7, o usuário, que treina e corre provas online
 (Road Atlanta, Autopolis, Suzuka, Spa 24h, Yas Marina...). Ele abre o
@@ -230,23 +230,23 @@ PS5 ──UDP 33740 (Salsa20)──► client.GT7Client (thread)
 
 | Módulo | Linhas | Para que serve | Principais nomes |
 |---|---|---|---|
-| `__init__.py` | 3 | `__version__ = "0.13.0"` | |
+| `__init__.py` | 3 | `__version__ = "0.14.0"` | |
 | `protocol.py` | 408 | layout binário declarativo dos pacotes A/B/~/C, decifragem, parsing, campos derivados | `Field`, `decrypt`, `encrypt`, `parse`, `decode`, `add_derived`, `decode_flags`, `DecodeError` |
 | `salsa20.py` | 94 | Salsa20 em Python puro, usado quando falta o `pycryptodome` (validado byte a byte contra ele) | |
 | `client.py` | 357 | thread UDP: heartbeat, recepção, decodificação, estatísticas, rodízio C → ~ → B → A no modo `auto` | `GT7Client` |
 | `log.py` | 309 | log em arquivo, rotação de 1 MB × 6, `limitar()` (no máximo 1 linha a cada 30 s no caminho quente, 0,5 µs), ganchos de exceção (sys, threading, Tk) | `configurar`, `obter`, `limitar`, `zerar_limites`, `instalar_hook_tk`, `excecao`, `ler_recente` |
 | `cars.py` | 99 | `car_code` → nome do carro (`dados/cars.csv`, `maker.csv`) | `get`, `name`, `reload` |
-| `session.py` | 924 | sessões, voltas, marcações, SQLite, importar/exportar `.gt7db`, CSV, gravador ao vivo/replay | `CHANNELS`, `FLAGS_VOLTA`, `FLAGS_TIRAM`, `FLAGS_FORA_DO_MODELO`, `Lap`, `Session`, `SessionRecorder`, `salvar`, `carregar`, `marcar_parciais`, `marcar_largadas`, `marcar_incompletas`, `atualizar_voltas`, `atualizar_metadados`, `exportar`, `exportar_csv`, `importar`, `rodas_fora` |
+| `session.py` | 931 | sessões, voltas, marcações, SQLite, importar/exportar `.gt7db`, CSV, gravador ao vivo/replay | `CHANNELS`, `FLAGS_VOLTA`, `FLAGS_TIRAM`, `FLAGS_FORA_DO_MODELO`, `Lap`, `Session`, `SessionRecorder`, `salvar`, `carregar`, `marcar_parciais`, `marcar_largadas`, `marcar_incompletas`, `atualizar_voltas`, `atualizar_metadados`, `exportar`, `exportar_csv`, `importar`, `rodas_fora` |
 | `analysis.py` | 1342 | estatísticas, reamostragem, setores, curvas, térmica, boxes, compostos, stints, G-G, balanço, motor, micro-setores | `estatisticas_volta`, `reamostrar`, `setores`, `detectar_curvas`, `tracado`, `termica_por_ponto`, `resumo_sessao`, `metricas_volta`, `detectar_boxes`, `segmentar_stints`, `identificar_composto`, `aprender_aderencia`, `estimar_composto`, `diagrama_gg`, `balanco_direcao`, `uso_motor`, `fronteiras_microsetores`, `comparar_microsetores` |
 | `tracks.py` | 890 | reconhecer a pista pela posição (85 traçados do gt-telemetry e as pistas que o piloto adicionou) ou pelo catálogo (`course.csv`); pistas novas em `dados/pistas_usuario.json`; corredor estimado | `identificar_por_posicao`, `identificar`, `catalogo`, `nomes`, `referencias`, `tracado_de`, `no_tracado`, `adicionar_pista`, `remover_pista`, `celulas_da_volta`, `parecidas`, `medir_voltas`, `contar_curvas`, `normalizar_nome`, `corredor` |
 | `limites.py` | 502 | bordas da pista medidas pela troca de piso sob cada pneu; importa os levantamentos da comunidade (CC0) | `eventos`, `bordas_medidas`, `aplicar`, `importar_comunidade`, `resumo` |
 | `mapa.py` | 1072 | mapa acumulado por pista em `dados/mapas/`: resumo por sessão, montagem com filtros, corredor final | `VERSAO = 1`, `Linha`, `projetar`, `classificar`, `resumir_sessao`, `montar`, `contribuir`, `remontar`, `remover_sessao`, `varrer`, `corredor`, `resumo_texto` |
-| `estrategia.py` | 1597 | modelo de pneu, regulamento, busca de estratégias, tempo, Monte Carlo, prova por tempo, diagnóstico do treino | ver a seção 10 |
+| `estrategia.py` | 1764 | modelo de pneu, regulamento, busca de estratégias, tempo, Monte Carlo, prova por tempo, diagnóstico do treino | ver a seção 10 |
 | `trackgen.py` | 403 | traçados do simulador: de sessão gravada, do catálogo (perfil de curvatura) ou sintético | `de_sessao`, `do_catalogo`, `sintetico`, `resolver` |
 | `ai.py` | 398 | comentário da IA sobre uma comparação (assinatura: `claude -p` por arquivos; API: SDK). **PARADO** | `backends`, `analisar`, `montar_contexto` |
 | `tema.py` | 634 | paleta, fontes, tema ttk "gt7" (derivado do "clam") com imagens PNG geradas em código, opacas | `aplicar`, `retangulo_png`, `caixa_png`, `ponto`, `cantos`, `fonte`, `f/ft/fn/fd` |
 | `tkcharts.py` | 1308 | gráficos em Canvas: linhas com zoom, mapa da pista, barras, faixa de números, G-G, histograma, sincronia de eixo | `interpolar`, `decimar`, `linha_em_pedacos`, `Sincronia`, `GraficoLinhas`, `MapaPista`, `GraficoBarras`, `Tiles`, `DiagramaGG`, `Histograma`, `num` |
-| `ui_report.py` | 2103 | painéis dentro do programa | `Rolavel`, `PainelSessao` (aba Relatório), `PainelVoltas`, `PainelComparar`, `PainelEstrategia`, `barra_zoom`, `cores_pedais` |
+| `ui_report.py` | 2335 | painéis dentro do programa | `Rolavel`, `PainelSessao` (aba Relatório), `PainelVoltas`, `PainelComparar`, `PainelEstrategia`, `barra_zoom`, `cores_pedais` |
 | `report.py` | 694 | relatório HTML de arquivo único, com SVG inline | `gerar` |
 
 ### Programas da raiz
@@ -631,7 +631,7 @@ certa. Agora:
 
 ## 10. Estratégia de corrida, em detalhe
 
-Arquivo `gt7/estrategia.py` (1597 linhas), em cinco seções; a aba é
+Arquivo `gt7/estrategia.py` (1764 linhas), em cinco seções; a aba é
 `ui_report.PainelEstrategia`.
 
 ### 10.1 Modelo de cada pneu (seção 1)
@@ -663,6 +663,15 @@ Arquivo `gt7/estrategia.py` (1597 linhas), em cinco seções; a aba é
 - **Diagnóstico** (`diagnostico_treino`, `plano_de_treino`):
   - pendência, que bloqueia: menos de 5 voltas;
   - sugestão: um stint de 12+ voltas, um segundo tanque.
+- **Pneu digitado** (`modelo_manual`, desde a 0.14.0): pneu sem treino,
+  com o tempo de volta (e o consumo, se quiser) que o piloto digita.
+  - Modelo constante (`manual: True`), sem incerteza de ajuste (`inv`
+    vazio) e sem piso; a piora vem só da queda e da vida informadas.
+  - Consumo vazio = média do treino dos outros pneus; σ = média do
+    treino, ou 0 sem treino (a nota avisa que a faixa sai estreita).
+  - Pneu que já tem treino nas sessões escolhidas não pode ser
+    digitado. Os avisos de treino (extrapolação, poucas voltas) não
+    valem para ele; uma nota diz o que a conta supõe.
 
 ### 10.2 Regulamento (seção 2, `Corrida`)
 
@@ -674,7 +683,9 @@ Arquivo `gt7/estrategia.py` (1597 linhas), em cinco seções; a aba é
 | `compostos_obrigatorios`, `compostos_disponiveis` | os pneus |
 | `perda_pit_s`, `variacao_pit_s` | **tudo** que uma parada custa, e o ± dela |
 | `troca_pneu_s`, `reabastece_l_por_s` | detalhamento opcional (0 = já incluso); a parada custa perda + máx(troca, litros ÷ taxa) |
-| `tanque_l`, multiplicadores de consumo e desgaste | o carro e o evento |
+| `tanque_l` | o tanque do carro |
+| `combustivel_inicial_l` (0.14.0) | com quanto o carro larga, se o evento fixa; `None` = com o que o 1º stint precisa. Acima do tanque, vale o tanque |
+| `mult_consumo`, `mult_desgaste` | quanto a **prova** multiplica o que foi medido no **treino** (e o digitado): consumo × litros por volta; idade do pneu = volta × mult (a vida e a queda informadas encolhem junto). Supõem treino a ×1: treinou no lobby da prova, 1 |
 | `vida_pneu`, `queda_pneu`, `formas` | por pneu: voltas que aguenta; queda informada pelo piloto ("a partir da volta 10, +0,3 s acumulando"); curva forçada (ex.: constante) |
 | `tempo_extra(nome, valor, modo, desvio)` | modos `prova` (uma vez), `volta` e `parada`; o ± é sorteado uma vez por prova; pode ser negativo |
 
@@ -683,10 +694,19 @@ Arquivo `gt7/estrategia.py` (1597 linhas), em cinco seções; a aba é
 - **A ordem dos stints não muda o tempo:** cada um sai com o combustível
   dele, e a parada custa o mesmo. Por isso a busca é por **conjunto** de
   pneus (`combinations_with_replacement`), não por sequência.
+- **Exceção: combustível inicial** (0.14.0). O 1º stint larga com aqueles
+  litros, então cada pneu do conjunto é testado abrindo a prova; o teto
+  dele sai de `_tetos_primeiro`. O que sobra no tanque desconta do
+  abastecimento da 1ª parada (`_litros_da_parada`) e, se passar do que o
+  2º stint precisa, ele larga com a sobra (`_bordo_na_largada`). Exato:
+  `_melhores_divisoes` passa `usado` ao custo, e no 2º stint `usado` são
+  as voltas do 1º. Igual à força bruta (todas as sequências) em 30 casos.
+  Sem combustível inicial, uma ordem por conjunto, como antes.
 - **Divisão das voltas** (`_melhores_divisoes`): programação dinâmica k-best
   com k = 3. Os custos vêm de `_Tabelas`, com os tempos acumulados de cada
-  (pneu, voltas). O teto de cada stint sai de `_tetos_por_composto` (vida do
-  pneu e tanque).
+  (pneu, voltas) — e, com o combustível inicial, de (pneu, litros na
+  largada). O teto de cada stint sai de `_tetos_por_composto` (vida do
+  pneu e tanque), um por posição.
 - **Quantas paradas:**
   - começa em `paradas_min` (ou no que tanque e pneu exigem);
   - sobe enquanto melhora;
@@ -746,11 +766,22 @@ Arquivo `gt7/estrategia.py` (1597 linhas), em cinco seções; a aba é
   fica editável;
 - Paradas obrigatórias;
 - Tempo de cada parada, ± variação;
-- Tanque (preenchido com o `tanque_l` da sessão ao abrir), Consumo ×,
-  Desgaste ×.
+- Tanque (preenchido com o `tanque_l` da sessão ao abrir), Combustível
+  inicial (L) (1 a 100, até o tanque; vazio = o que o 1º stint precisa),
+  Consumo ×, Desgaste ×. A nota embaixo explica os dois últimos: quanto
+  a prova multiplica o treino.
 
-**Tabela por pneu** (a partir dos pneus rotulados): Obrigatório, Vida máx.,
-Curva ("pelos dados" ou "constante"), Cai a partir da volta, + s por volta.
+**Tabela por pneu** ("Pneus (do treino e digitados)"): Obrigatório, Vida
+máx., Curva ("pelos dados" ou "constante"; "digitado" no pneu
+digitado), Cai a partir da volta, + s por volta.
+
+**Pneus digitados (sem treino)** (0.14.0, à direita, embaixo dos tempos
+extras): "+ Digitar pneu", cada linha com o pneu (lista `session.PNEUS`
+ou digitado), o tempo de volta (1:38.500, 1:38,5 ou 98,5), o consumo
+(L/volta) e ✕. Ao sair do campo a conta é refeita (`_manuais_editados`,
+só se algo mudou); no cálculo, campo errado diz qual. Sem sessão aberta,
+dá para calcular só com pneus digitados; os valores ficam sob a pista
+"" e voltam ao abrir o programa.
 
 **Tempos extras:** "+ Adicionar tempo extra", cada um com nome, valor, modo,
 ± e ✕.
@@ -993,6 +1024,7 @@ O git começa na 0.1.0. Antes dele, as entradas datadas do CHANGELOG (05 a
 | 0.12.0 | 06/11 | A conta decide quantas paradas | campo "Paradas no máximo" removido; busca por conjunto de pneus + programação dinâmica k-best; sobe paradas até piorar duas vezes (teto 30); prova por tempo reaproveita a busca (saíram `_plano_por_tempo`, `_prefixos`, `_primeira_passagem`); finalistas variadas; descrição curta na tabela; inventário regravado (só perdeu os 2 itens removidos de propósito) | 237 → 238 |
 | 0.12.1 | 06/11 | "Mapear limites" perdia a sessão inteira | pergunta "o mapeamento está funcional?": o modo nunca tinha rodado com dado real. **Defeito:** ao encerrar, o detector de box (mais de 10 s abaixo de 60 km/h) marcava as voltas lentas de mapeamento como "box", e o mapa as tirava: a sessão inteira ficava fora ("sem volta inteira livre"). Agora o box que é **só trecho lento** (`so_lento`) não conta numa volta de mapeamento; reabastecer ou trocar pneu continua contando. `mapa.VERSAO` não mudou | 244 |
 | 0.13.0 | 09/11 | Pista nova, com o nome dado pelo piloto | pergunta "e a SUGO, ou uma pista que não está na lista?": a Sugo já era reconhecida pela posição, só não estava no campo Pista (`nomes()` agora junta catálogo, traçados da base e as do piloto). **Pista nova:** nome + traçado de uma volta na grade de 16 m (`adicionar_pista`, `dados/pistas_usuario.json`), reconhecida pela posição daí em diante; botão "Nova pista...". **Campo Pista conferido** ao encerrar (antes, campo esquecido gravava a sessão com a pista errada e sobrescrevia a assinatura da certa). `nome_padrao` sem `<>:"/\|?*` (com ":" a sessão ia para um fluxo alternativo do NTFS e sumia da lista). Inventário regravado | 272 |
+| 0.14.0 | 09/11 | Pneu digitado e combustível inicial na estratégia | pedidos: digitar pneu e tempo de volta; combustível inicial de 1 a 100 L; "os multiplicadores entram na conta?" — entram (aplicados ao que foi medido no treino; supõem treino a ×1), ficam, e agora isso está escrito. **Pneu digitado** (`modelo_manual`): constante, consumo e σ do treino dos outros pneus. **Combustível inicial**: limita o 1º stint, a sobra desconta da 1ª parada; a ordem passa a importar (cada pneu abre a prova) e a programação dinâmica continua exata (`usado` no custo). Inventário regravado | 297 |
 
 Há também o commit `e9a1828`, "Dados aprendidos em Suzuka, Spa e Yas Marina
 (até 04/11)", só com dados: não sobe versão.
@@ -1016,23 +1048,28 @@ Há também o commit `e9a1828`, "Dados aprendidos em Suzuka, Spa e Yas Marina
    Se não, implemente adicionar manualmente"** → 0.13.0. A Sugo já era
    reconhecida pela posição, só não aparecia no campo; pista de fato nova
    ganhou o "Nova pista...".
+9. **"Inserir o tempo de volta e o pneu manualmente; combustível inicial
+   de 1 a 100 L; os multiplicadores de consumo e desgaste entram na
+   conta ou são só aprendizado?"** → 0.14.0. Entram (sobre o que foi
+   medido no treino, com a tocada dele) e ficaram; a nota da aba diz
+   que, treinando com os multiplicadores da prova, é para deixar 1.
 
 ---
 
 ## 15. Testes automatizados
 
-`python -m unittest discover -s tests -v`: só biblioteca padrão, **272
-testes**, ~67 s, passando no 3.14 e no 3.13. Os testes com Tk abrem janelas
+`python -m unittest discover -s tests -v`: só biblioteca padrão, **297
+testes**, ~80 s, passando no 3.14 e no 3.13. Os testes com Tk abrem janelas
 reais, escondidas. As sessões são montadas em memória ou em pastas
 temporárias; **nenhum teste toca em `sessoes/`**.
 
 | Arquivo | Testes | O que protege |
 |---|---|---|
-| `test_estrategia.py` | 64 | o motor da estratégia |
+| `test_estrategia.py` | 79 | o motor da estratégia |
 | `test_graficos.py` | 32 | `decimar`, `Sincronia`, gráficos, mapa, aba Voltas |
 | `test_pistas_novas.py` | 28 | pistas novas, campo Pista conferido ao encerrar, janela "Nova pista", nome do arquivo |
 | `test_tema.py` | 24 | paleta, imagens, tema, Painel leve |
-| `test_ui_estrategia.py` | 22 | a aba Estratégia com Tk real |
+| `test_ui_estrategia.py` | 32 | a aba Estratégia com Tk real |
 | `test_tracks.py` | 19 | reconhecimento de pista |
 | `test_limites.py` | 18 | piso, bordas, acúmulo, comunidade |
 | `test_mapa.py` | 18 | mapa acumulado, "Mapear limites" |
@@ -1105,6 +1142,20 @@ temporárias; **nenhum teste toca em `sessoes/`**.
     - `nada_cabe_explica`;
     - `monte_carlo_por_tempo`;
     - `resumo_e_duracao`.
+  - `PneuDigitado` (0.14.0):
+    - `e_constante_e_sem_incerteza_de_ajuste`;
+    - `no_lugar_do_treino_da_a_mesma_conta`;
+    - `so_pneus_digitados`;
+    - `queda_vida_e_desgaste_valem_para_o_digitado`;
+    - `obrigatorio_digitado_conta`.
+  - `CombustivelInicial` (0.14.0):
+    - `sem_ele_nada_muda`, `maior_que_o_tanque_fica_no_tanque`;
+    - `limita_o_primeiro_stint`, `a_ordem_passa_a_importar`;
+    - `que_nao_da_uma_volta_explica`;
+    - `sobra_desconta_do_abastecimento`;
+    - `tanque_cheio_pesa_quando_o_ajuste_separa`;
+    - `igual_a_forca_bruta` (todas as sequências, 10 casos);
+    - `prova_por_tempo`, `digitado_sem_consumo_avisa`.
 - **`test_graficos.py`**
   - `Decimar`:
     - `interpolar`;
@@ -1197,6 +1248,16 @@ temporárias; **nenhum teste toca em `sessoes/`**.
     - `descricao_curta_cabe_na_tabela`;
     - `preferencia_antiga_com_maximo_e_ignorada`;
     - `a_conta_decide_quantas_paradas`.
+  - combustível inicial e pneu digitado (0.14.0):
+    - `combustivel_inicial_vira_a_corrida`;
+    - `formatos_de_tempo_de_volta`;
+    - `pneu_digitado_entra_na_tabela_e_na_corrida`;
+    - `consumo_vazio_usa_o_do_treino`;
+    - `digitado_no_lugar_do_treino_da_a_conta_das_fotos`;
+    - `digitado_com_treino_do_mesmo_pneu_diz_qual`;
+    - `tempo_invalido_diz_qual`, `linha_removida_sai_da_conta`;
+    - `digitados_e_combustivel_ficam_guardados`;
+    - `sem_sessao_so_com_pneus_digitados`.
 - **`test_tracks.py`**
   - `Catalogo`:
     - `road_atlanta_pelas_medianas`;
@@ -1465,7 +1526,7 @@ impreciso, aproximado ou faltando.
     código usa `rodas_fora` corretamente.
 22. **O CHANGELOG da 0.12.0 diz 237 testes,** mas naquela versão a bateria
     rodava 238 (conferido em 06/11/2026, nos dois Pythons). Na 0.12.1 eram
-    244; na 0.13.0, 272.
+    244; na 0.13.0, 272; na 0.14.0, 297.
 23. **Sessões de simulador antigas** (antes da correção do `sway`, set/2026)
     mostram balanço sem sentido. Regravar se for usá-las.
 
