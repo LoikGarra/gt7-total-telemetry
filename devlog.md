@@ -62,7 +62,7 @@ Python puro + tkinter, no Windows. A única dependência real é o
 - `gt7/report.py`: o relatório em HTML (um arquivo só).
 - `gt7/ai.py`: comentário da IA na aba Comparar. **Parado.**
 - `gt7_simulator.py` + `gt7/trackgen.py`: o simulador que faz o papel do PS5.
-- `tests/`: os testes automáticos (238).
+- `tests/`: os testes automáticos (244).
 
 ### como rodar
 
@@ -104,6 +104,10 @@ python gt7_monitor.py --ip 127.0.0.1 --connect
   mapa).
 - **mapa acumulado**: o desenho da pista (linha, asfalto, bordas) montado com
   todas as sessões daquela pista, em `dados/mapas/`.
+- **Mapear limites**: modo de captura (Sessão → Capturar) pra andar devagar
+  com as rodas na borda e medir onde a pista acaba. As voltas ganham a
+  marcação "mapeamento": ficam fora do relatório e da estratégia e servem só
+  pro mapa.
 - **modelo do pneu**: a curva "tempo de volta × idade do pneu (e
   combustível)" ajustada nas voltas de treino.
 - **AICc**: o critério que escolhe a forma da curva (constante, linear,
@@ -153,7 +157,7 @@ python gt7_monitor.py --ip 127.0.0.1 --connect
 | 28/10 | 0.6.1–0.8.1 | replay gravando, CSV, abrir sem console, visual novo, troca de aba rápida |
 | 03–04/11 | — | sessões em Suzuka, Yas Marina e Spa 24h |
 | 05/11 | 0.9.0–0.10.0 | mapa que segue o cursor, zoom nos gráficos, arrastar o mapa |
-| 06/11 | 0.11.0–0.12.0 | prova por tempo; a conta decide as paradas; documento do estado |
+| 06/11 | 0.11.0–0.12.1 | prova por tempo; a conta decide as paradas; documento do estado; o "Mapear limites" deixa de perder a sessão |
 
 ---
 
@@ -608,6 +612,10 @@ mediana de 0,32 m.
 E o modo de captura **"Mapear limites"**: voltas devagar rente às bordas, pra
 medir a volta inteira. Essas voltas ficam fora das contas.
 
+> **depois (06/11):** até a 0.12.1 isso não funcionava direito: as voltas
+> devagar eram tomadas por box e a sessão inteira ficava fora do mapa. Ninguém
+> viu porque o modo nunca tinha sido usado de verdade. Ver "ainda 06/11".
+
 ### limites da comunidade (0.4.0)
 
 O projeto gt7-datalogger-track-data publica em domínio público (CC0) as
@@ -972,6 +980,54 @@ testes, 25 defeitos conhecidos e as pendências. O `CLAUDE.md` manda ler ele
 primeiro. E este devlog ganhou a parte "pra quem chegou agora" e as entradas
 de outubro e novembro.
 
+## ainda 06/11 — o "Mapear limites" nunca tinha rodado (0.12.1)
+
+Perguntei se o mapeamento da pista tava funcionando de verdade. A primeira
+descoberta: **nenhuma das minhas 35 sessões tem volta de mapeamento.** O modo
+existe desde a 0.3.0 e nunca tinha rodado com dado real.
+
+Então foi testado de ponta a ponta numa pasta temporária: sessões inventadas
+de "Mapear limites" numa pista redonda de ~4 km com 12 m de largura, passando
+pelo mesmo caminho do botão "Encerrar sessão", com o gravador de verdade.
+
+E apareceu um defeito que jogava fora **a sessão inteira**. Ao encerrar, o
+programa procura box **antes** de marcar as voltas como mapeamento. Um dos
+sinais de box é ficar **mais de 10 s abaixo de 60 km/h**, que é exatamente o
+que uma volta de mapeamento faz, ainda mais numa curva lenta rente à borda. As
+voltas viravam "box", o mapa tira volta de box, e não sobrava nada: "A sessão
+não teve volta inteira para entrar no mapa".
+
+| sessão de mapeamento | 0.12.0 | 0.12.1 |
+|---|---|---|
+| 70 km/h o tempo todo | entrava | igual |
+| 70 km/h, com 16 s a 50 km/h numa curva | **nada no mapa** | entra, borda medida em 81% e 49% da volta |
+| 58 km/h o tempo todo | **nada no mapa** | entra, 81% e 48% |
+
+A largura medida saiu 11,8 m, pra 12 m de verdade.
+
+A correção: o detector de box agora diz quando o box foi **só o trecho
+lento** (`so_lento`), e numa volta de mapeamento isso não conta. **Reabastecer
+ou trocar pneu continua contando**: aí a volta passou pelo pit lane, e o pit
+lane não pode entrar no mapa. Fora do mapeamento nada mudou, volta lenta
+continua sendo box. Os mapas que eu já tinha ficaram iguais, por isso o
+`mapa.VERSAO` não subiu.
+
+Dois limites que ficaram medidos:
+
+- **abaixo de uns 20 km/h** os pneus param de marcar borda (o programa precisa
+  de 0,5 m andados em 0,1 s pra saber pra onde o carro aponta). Devagar pode,
+  parado não;
+- numa pista de ~2 km, a volta rente à borda de dentro e a rente à de fora
+  diferem 2,5% no comprimento. Continuam voltas inteiras (o corte é 3%), mas
+  numa pista bem menor uma delas poderia deixar de contar como inteira.
+
+6 testes novos; os 4 que tocam no defeito falham no código da 0.12.0. São 244
+no total, no 3.14 e no 3.13.
+
+O que falta: **fazer uma sessão de "Mapear limites" de verdade** no jogo e
+ver o que a janela "Mapa da pista..." diz. A correção foi conferida com
+sessões inventadas, e o jogo pode ter mais alguma surpresa (lição 2).
+
 ---
 
 ## lições que valem pra qualquer mudança
@@ -997,6 +1053,10 @@ de outubro e novembro.
    vez de inventar número, e avisa quando o treino é curto.
 8. **conferir dentro da amostra não é prever.** A corrida de 26/10 bateu em
    0,16%, mas com o modelo dela mesma.
+9. **cada peça certa não quer dizer o recurso certo.** O "Mapear limites"
+   tinha teste das bordas, do box e do mapa, e cada um passava. Juntos, na
+   ordem em que o botão chama, jogavam a sessão fora (06/11). Recurso novo
+   pede um teste que faça o caminho inteiro, do botão até o arquivo.
 
 ## o que ainda tá errado ou aproximado
 
@@ -1006,6 +1066,8 @@ importam na pista:
 - prova por tempo supõe que eu tô liderando;
 - a estratégia só foi conferida dentro da amostra;
 - Yas Marina: sem pneu rotulado (sem modelo) e corredor estreito no mapa;
+- o "Mapear limites" só foi conferido com sessões inventadas; abaixo de ~20
+  km/h ele não marca borda;
 - 14 dos 85 traçados (variantes quase iguais) pedem confirmação da pista;
 - o campo 0x154 do pacote continua sem nome;
 - o IP do console é digitado, o programa não acha o PS5 sozinho.
@@ -1054,5 +1116,7 @@ testar de novo. O azul de destaque da interface é o mesmo `#3987e5`.
 - [ ] biblioteca de voltas de referência por carro e pista (já dá pra capturar
       com "Uma volta só" + marcação "referência")
 - [ ] rotular os pneus das sessões de Yas Marina
+- [ ] a primeira sessão de verdade de "Mapear limites", conferindo na janela
+      "Mapa da pista..." quanto de cada lado ficou medido
 - [ ] mais bordas medidas em Yas Marina, Suzuka e Spa ("Mapear limites")
 - [ ] achar o console sozinho na rede em vez de digitar o IP
