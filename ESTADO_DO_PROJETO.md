@@ -20,7 +20,9 @@ reler a conversa inteira.
 O `devlog.md` é o diário pessoal do usuário: **não editar sem pedido**. Ele
 começa com "pra quem chegou agora" (o básico, um glossário, as regras e a
 linha do tempo) e conta a história em ordem, em linguagem simples — bom para
-quem nunca viu o projeto.
+quem nunca viu o projeto. Desde 09/11/2026 ele **não está no git do projeto
+nem no GitHub**: tem histórico próprio, só local, em `.git-devlog/` (ver
+`CLAUDE.md`).
 
 > **Manter atualizado.** A cada versão nova, atualize o cabeçalho, a seção
 > 14 (histórico), a 15 (testes) e a 16 (defeitos).
@@ -125,7 +127,9 @@ Vêm do usuário, do `CLAUDE.md` e da memória persistente.
 - **Nenhuma dependência nova sem perguntar.**
 - **IA (`gt7/ai.py`, aba Comparar) está parada:** não mexer nem migrar os
   modelos sem pedido.
-- **`devlog.md`:** não editar sem pedido.
+- **`devlog.md`:** não editar sem pedido. Fora do git do projeto e do
+  GitHub; o commit dele, quando pedido, vai só para o histórico local em
+  `.git-devlog/`, que não tem remoto.
 
 **Estratégia**
 
@@ -933,7 +937,8 @@ dentro da amostra**.
 | `aderencia_pneus.json` | G lateral aprendido por carro, pista e composto |
 
 **Fora do git** (`.gitignore`): `gt7_config.json`, `sessoes/`, `logs/`,
-`dados/mapas/`, `__pycache__`.
+`dados/mapas/`, `__pycache__`, e o `devlog.md` com o histórico local
+dele, `.git-devlog/` (desde 09/11/2026).
 
 - **`sessoes/` hoje (~843 MB):** 35 arquivos `.db`/`.gt7db`, mais HTMLs,
   CSVs e PNGs.

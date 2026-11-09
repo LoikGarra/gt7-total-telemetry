@@ -578,7 +578,8 @@ sessoes/              sessões gravadas (.db) e relatórios (.html)
 tests/                testes automatizados: python -m unittest discover -s tests
 logs/                 registro de execução (criado sozinho, rotativo)
 CHANGELOG.md          registro de desenvolvimento: decisões, bugs e medições
-devlog.md             o mesmo registro em forma de diário, mais solto
+devlog.md             o mesmo registro em forma de diário, mais solto (fica só
+                      neste computador: fora do git do projeto e do GitHub)
 gt7_monitor.py        interface gráfica (tkinter)
 gt7_monitor.pyw       o mesmo, sem a janela do console (duplo clique)
 gt7_relatorio.py      gera relatório de uma sessão pelo terminal

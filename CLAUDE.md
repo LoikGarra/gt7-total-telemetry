@@ -16,7 +16,13 @@ real é o `pycryptodome` (opcional, acelera o Salsa20).
   |r| >= 0,97).
 - `devlog.md` — diário pessoal do usuário: o básico para quem chega ("pra
   quem chegou agora") e a história em ordem, em linguagem simples. Não
-  editar sem pedido.
+  editar sem pedido. **Fica fora do git do projeto e do GitHub**
+  (`.gitignore`, desde 09/11/2026): tem histórico próprio, só local, em
+  `.git-devlog/`, sem remoto — nunca adicionar remoto nem enviar. Commit do
+  devlog (só quando pedido) é lá:
+  `git --git-dir=.git-devlog --work-tree=. add devlog.md` e
+  `git --git-dir=.git-devlog --work-tree=. commit`. As versões até a 0.13.0
+  continuam no histórico do git do projeto.
 
 ## Rodar e testar
 

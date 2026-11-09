@@ -4,3 +4,7 @@ logs/
 __pycache__/
 *.pyc
 dados/mapas/
+# diário pessoal do piloto: não vai para o GitHub. Tem histórico próprio,
+# só neste computador, em .git-devlog/ (ver CLAUDE.md)
+devlog.md
+.git-devlog/
