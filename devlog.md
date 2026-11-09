@@ -55,14 +55,15 @@ Python puro + tkinter, no Windows. A única dependência real é o
 - `gt7/analysis.py`: as contas da telemetria (setores, curvas, pneus, stints,
   box, G-G...).
 - `gt7/tracks.py`, `gt7/limites.py`, `gt7/mapa.py`: que pista é, onde ficam
-  as bordas, o mapa acumulado.
+  as bordas, o mapa acumulado. As pistas que eu adicionei (fora da lista)
+  ficam em `dados/pistas_usuario.json`.
 - `gt7/estrategia.py`: a estratégia de corrida.
 - `gt7/ui_report.py`, `gt7/tkcharts.py`, `gt7/tema.py`: as telas de análise,
   os gráficos desenhados à mão e o visual.
 - `gt7/report.py`: o relatório em HTML (um arquivo só).
 - `gt7/ai.py`: comentário da IA na aba Comparar. **Parado.**
 - `gt7_simulator.py` + `gt7/trackgen.py`: o simulador que faz o papel do PS5.
-- `tests/`: os testes automáticos (244).
+- `tests/`: os testes automáticos (272).
 
 ### como rodar
 
@@ -108,6 +109,9 @@ python gt7_monitor.py --ip 127.0.0.1 --connect
   com as rodas na borda e medir onde a pista acaba. As voltas ganham a
   marcação "mapeamento": ficam fora do relatório e da estratégia e servem só
   pro mapa.
+- **pista nova**: pista que não está na lista (o jogo ganhou depois da base
+  do programa). Eu dou o nome em "Nova pista...", uma volta minha vira o
+  traçado, e daí em diante ela é reconhecida pela posição (ver 09/11).
 - **modelo do pneu**: a curva "tempo de volta × idade do pneu (e
   combustível)" ajustada nas voltas de treino.
 - **AICc**: o critério que escolhe a forma da curva (constante, linear,
@@ -158,6 +162,7 @@ python gt7_monitor.py --ip 127.0.0.1 --connect
 | 03–04/11 | — | sessões em Suzuka, Yas Marina e Spa 24h |
 | 05/11 | 0.9.0–0.10.0 | mapa que segue o cursor, zoom nos gráficos, arrastar o mapa |
 | 06/11 | 0.11.0–0.12.1 | prova por tempo; a conta decide as paradas; documento do estado; o "Mapear limites" deixa de perder a sessão |
+| 09/11 | 0.13.0 | pista nova com o nome que eu dou; a Sugo na lista; o campo Pista conferido ao encerrar |
 
 ---
 
@@ -660,6 +665,10 @@ Achados no caminho:
   o carro parado e o motor a 12964 rpm ele fica em zero. Os dois tão errados;
   continua sem nome.
 
+> **depois (09/11):** pista que não está nesses 85 nem no catálogo agora
+> pode ser adicionada por mim, e entra no mesmo reconhecimento pela posição.
+> Ver 09/11.
+
 ## 26–27/10 — a corrida de verdade (0.5.1)
 
 Corri em Road Atlanta: GT-R Gr.4, 27 voltas, uma parada. 30 voltas gravadas
@@ -1028,6 +1037,90 @@ O que falta: **fazer uma sessão de "Mapear limites" de verdade** no jogo e
 ver o que a janela "Mapa da pista..." diz. A correção foi conferida com
 sessões inventadas, e o jogo pode ter mais alguma surpresa (lição 2).
 
+Num commit só de dados (`e51d65c`, sem versão) foram os limites da
+comunidade de Suzuka, que importei em 06/11, e a assinatura de Suzuka da
+sessão de 08/11.
+
+## 09/11 — pista nova, com o nome que eu dou (0.13.0)
+
+Perguntei: e as pistas que não estão na lista, tipo a SUGO, ou uma que o
+jogo ganhar depois? O programa reconhece sozinho? Se não, que dê pra
+adicionar na mão.
+
+Primeira descoberta: **a Sugo já era reconhecida.** Ela tá nos 85 traçados
+do gt-telemetry, com o nome "Sugo International Racing Course", e pela
+posição dá nota 1,00 (a segunda colocada, 0,29). Só não aparecia no campo
+Pista, porque a lista vinha só do catálogo (`course.csv`), e a Sugo é o
+único traçado da base que o catálogo não tem. Agora a lista junta catálogo,
+traçados da base e as pistas que eu adicionei: 123 nomes.
+
+Pista **de fato nova** é outra história: sem traçado e sem linha no
+catálogo, saía no máximo um palpite errado pelo comprimento, e o programa
+perguntava toda vez.
+
+### o botão "Nova pista..."
+
+Fica do lado do campo Pista. Eu dou o nome e clico em Adicionar:
+
+- **com uma sessão dela aberta**, o traçado sai de uma volta inteira dessa
+  sessão na hora. A sessão ganha o nome (no arquivo também) e entra no mapa;
+- **sem sessão aberta**, a pista entra na lista e já fica escolhida no
+  campo. O traçado é guardado quando eu encerrar a primeira sessão nela,
+  sem perguntar nada.
+
+Daí em diante ela é **reconhecida pela posição**, igual às da base, com o
+nome que eu dei, e o mapa, os limites e a estratégia funcionam por esse
+nome. Também dá pra só digitar um nome novo no campo: ao encerrar, o
+programa pergunta se é pista nova.
+
+Como funciona por dentro: uma volta minha vira uma sequência de células de
+16 m, no mesmo formato e na mesma grade dos traçados da base, em
+`dados/pistas_usuario.json`. Aí o reconhecimento compara com a base e com as
+minhas, sem diferença. Numa pista inventada de ~2,6 km, voltas a 5 e a 10 m
+do traçado guardado ainda dão nota 1,00; ao contrário, não aceita. E com a
+pista nova na lista, os 85 da base continuam se reconhecendo.
+
+Cuidados que entraram:
+
+- nome que já tá na lista não vira pista nova, e nome parecido avisa
+  (digitar "SUGO" acha a Sugo). Se mesmo assim eu criar "SUGO" e correr
+  lá, ao encerrar ele propõe o nome da base e tira o "SUGO" da lista;
+- "Remover da lista" não apaga: o traçado vai pra `removidas`, no mesmo
+  arquivo;
+- se o arquivo estiver estragado, ele não grava por cima (apagaria as
+  pistas que estão lá) e avisa.
+
+### o campo Pista agora é conferido
+
+Achado no caminho, e é um bug antigo: **o campo Pista guarda a pista da
+sessão anterior.** Se eu fosse pra outra pista sem trocar, a sessão nova
+ficava com o nome errado e, pior, a assinatura da pista certa era
+sobrescrita com a da outra. Agora, ao encerrar:
+
+- a posição reconhece outra pista → pergunta se uso a reconhecida;
+- menos da metade das voltas passa pelo traçado da pista do campo →
+  pergunta se tiro o nome (e aí ele tenta reconhecer como se o campo
+  estivesse vazio);
+- nome fora da lista → pergunta se é pista nova;
+- a posição confirma → não pergunta nada.
+
+### nome de arquivo com ":"
+
+O nome da pista vira o nome do arquivo da sessão. Com "/" o banco nem
+abria. Com ":" (as duas "Willow Springs International Raceway: ..." do
+catálogo têm) é pior: **não dá erro**. O Windows grava a sessão num "fluxo
+alternativo" escondido dentro de um arquivo sem extensão, e a sessão some
+da lista de sessões salvas e do mapa. Conferi numa pasta temporária, e
+nenhuma sessão minha foi atingida. Agora `<>:"/\|?*` no nome viram "_".
+
+28 testes novos (272 no total, no 3.14 e no 3.13), todos em pasta
+temporária. O inventário da interface foi regravado: a lista ganhou a Sugo,
+mais o botão e a janela novos. Nada sumiu.
+
+O que falta: **a primeira pista fora da lista de verdade.** Foi tudo
+conferido com pista inventada e com o traçado da Sugo da base. Na primeira
+de verdade, ver se a segunda sessão nela é reconhecida sozinha.
+
 ---
 
 ## lições que valem pra qualquer mudança
@@ -1057,6 +1150,10 @@ sessões inventadas, e o jogo pode ter mais alguma surpresa (lição 2).
    tinha teste das bordas, do box e do mapa, e cada um passava. Juntos, na
    ordem em que o botão chama, jogavam a sessão fora (06/11). Recurso novo
    pede um teste que faça o caminho inteiro, do botão até o arquivo.
+10. **valor lembrado não é valor conferido.** O campo Pista guardava a pista
+    da última sessão, e o programa acreditava nele sem olhar onde o carro
+    andou (09/11). O que vem de antes tem que ser conferido com o que
+    acabou de ser medido.
 
 ## o que ainda tá errado ou aproximado
 
@@ -1068,6 +1165,9 @@ importam na pista:
 - Yas Marina: sem pneu rotulado (sem modelo) e corredor estreito no mapa;
 - o "Mapear limites" só foi conferido com sessões inventadas; abaixo de ~20
   km/h ele não marca borda;
+- pista nova só foi conferida com pista inventada e com o traçado da Sugo;
+  o traçado dela é uma volta só minha, e uma variante nova quase igual a
+  uma da base pode pedir confirmação, como as 14 abaixo;
 - 14 dos 85 traçados (variantes quase iguais) pedem confirmação da pista;
 - o campo 0x154 do pacote continua sem nome;
 - o IP do console é digitado, o programa não acha o PS5 sozinho.
@@ -1095,6 +1195,10 @@ o pacote C (manda).
   abre de novo.
 - o Windows abre `.py` pelo `py.exe`, que cria a janela preta do console. pra
   abrir sem ela é `.pyw` (vai pelo `pythonw`).
+- **":" em nome de arquivo no Windows não dá erro.** vira um "fluxo
+  alternativo" do NTFS, escondido dentro de outro arquivo, e o que foi
+  gravado some da pasta. nome que vem de fora (pista, carro) tem que passar
+  por um filtro antes de virar nome de arquivo.
 
 ## paleta
 
@@ -1119,4 +1223,7 @@ testar de novo. O azul de destaque da interface é o mesmo `#3987e5`.
 - [ ] a primeira sessão de verdade de "Mapear limites", conferindo na janela
       "Mapa da pista..." quanto de cada lado ficou medido
 - [ ] mais bordas medidas em Yas Marina, Suzuka e Spa ("Mapear limites")
+- [ ] a primeira pista fora da lista de verdade ("Nova pista..."):
+      conferir que a segunda sessão nela é reconhecida sozinha
+- [x] adicionar pista que não tá na lista — feito na 0.13.0
 - [ ] achar o console sozinho na rede em vez de digitar o IP
