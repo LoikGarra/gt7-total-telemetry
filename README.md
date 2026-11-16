@@ -687,65 +687,92 @@ desvio padrão das suas voltas, e indica a melhor.
 
 ### Passo a passo
 
-1. **Grave o treino.** Um stint com cada pneu que pode ser usado na prova —
-   na mesma sessão ou em sessões diferentes da mesma pista e do mesmo carro.
-   Pneu que você não treinou pode ser **digitado** (passo 6).
-2. **Rotule os pneus e o mapa de combustível** em Sessão → "Pneus /
-   stints..." (ver "Mapa de combustível", abaixo).
+1. **Grave o treino numa sala com as regras e os multiplicadores da prova**
+   (consumo de combustível e desgaste de pneus): o que a telemetria mede já
+   é o da prova, e o programa não pergunta multiplicador nenhum. Um stint
+   com cada pneu que pode ser usado, no mapa de combustível que pretende
+   usar — na mesma sessão ou em sessões diferentes da mesma pista e do mesmo
+   carro. Não precisa ir até o pneu acabar: a conta estende a curva, até 3×
+   o que viu (ver "O que o treino cobre", abaixo). Stint que você não gravou
+   pode ser **digitado** volta a volta (passo 6).
+2. **Rotule o pneu e o mapa de combustível de cada stint** — o pacote do jogo
+   não diz nenhum dos dois: botão **"Rotular pneus e mapas..."** na aba
+   Estratégia (é o "Pneus / stints..." da aba Sessão). O diálogo mostra
+   também se o consumo estava ligado ("combustível 3,20 L/volta") ou
+   **desligado** (o tanque não baixou).
 3. Na aba Estratégia, **"Sessões de treino..."** inclui as outras sessões
    (por exemplo, o treino com o médio feito em outro dia). A sessão aberta
    sempre entra.
-4. **Responda as perguntas da prova** (desde a 0.16.0). Cada pergunta só
-   abre o campo dela quando vale; o que fica escondido não entra na conta,
-   mas continua guardado:
+4. **Responda as perguntas da prova.** Cada pergunta só abre o campo dela
+   quando vale; o que fica escondido não entra na conta, mas continua
+   guardado:
 
 | Pergunta | O que é |
 |---|---|
 | A prova é por | **Voltas** (abre "Quantas voltas") ou **Tempo** (abre "Duração (min)", aceita 45,5) |
-| Tem parada obrigatória | marque se o regulamento obriga; abre "Paradas obrigatórias", o mínimo. **Quantas paradas fazer, a conta decide** — pelo ritmo de cada pneu, o consumo e o tempo de parada |
+| Tem parada obrigatória | marque se o regulamento obriga; abre "Paradas obrigatórias", o mínimo. **Quantas paradas fazer, a conta decide** — pelo ritmo de cada pneu, o consumo, o tanque e o tempo de parada |
 | Tem pneu obrigatório | marque se o regulamento obriga a usar um pneu; abre "Quais", uma lista com caixas de marcar: Duro, Médio, Macio (e Intermediário, Chuva ou Terra, quando há treino deles). Vale em qualquer mapa de combustível |
-| Pneus permitidos | **Todos**, ou **Só alguns**: abre a lista das durezas para marcar as permitidas. A conta só usa estas |
-| Mapas de combustível que a conta pode usar | aparece quando o treino tem mais de um mapa; todos marcados de início |
+| Pneus a considerar | **Todos**, ou **Só alguns**: os que o regulamento permite **e que você acha viáveis**. O que fica de fora não precisa de treino e a conta não usa |
+| Mapas de combustível a considerar | 1 a 6, numa lista com caixas; de início, os mapas que o treino tem. Marcar um mapa sem treino faz ele aparecer como "sem treino" em "O que o treino cobre" |
 | O evento fixa o combustível da largada? | **Sim** abre "Litros na largada" (1 a 100 L, até o tanque); **Não** = o carro larga com o que o 1º stint precisa |
-| O treino teve os multiplicadores de consumo e desgaste da prova? | **Sim** = a conta usa o treino como foi; **Não** abre "Consumo ×" e "Desgaste ×": quanto a prova multiplica o treino (ver abaixo) |
-| Tempo de cada parada | **tudo** que a parada custa contra uma volta sem parar: entrar, trocar, abastecer, sair. Tem de ser maior que 0. Se as sessões têm parada, o quadro "Tempo de parada medido" mostra quanto cada uma custou e um botão põe o valor aqui |
+| Tempo médio de cada parada | **obrigatório**: tudo que a parada custa contra uma volta sem parar — entrar, trocar, abastecer, sair. Se as sessões têm parada, o quadro "Tempo de parada medido" mostra quanto cada uma custou e um botão põe o valor aqui |
 | ± variação | o quanto uma parada varia da outra |
 | Tanque | o tanque do carro. Vem preenchido com a capacidade que o pacote informa (sessões gravadas a partir de 25/10/2026) |
 
    O consumo de combustível **não se digita**: ele depende da sua tocada e
-   do mapa de combustível, então vem do treino de cada pneu em cada mapa (o
-   campo "Consumo na prova" da 0.15.0 saiu). Treino num modo sem consumo (o
-   tanque não baixa) não mede nada, e o resultado avisa.
+   do mapa de combustível, então vem do treino de cada pneu em cada mapa —
+   e é dele que sai quanto o tanque dura e se precisa parar para abastecer.
 
 5. **Por pneu** (a tabela aparece com os pneus rotulados; vale para o pneu em
    qualquer mapa de combustível):
 
 | Campo | O que é |
 |---|---|
-| Vida máx. | quantas voltas ele aguenta; vazio = só o tanque limita |
+| Vida máx. | **opcional**: até quantas voltas o pneu aguenta, se você sabe (a prova inteira: digite o número de voltas da prova). Vazio = a curva do treino decide se vale trocar, com o tempo de parada e o tanque. Informar a vida também diminui o treino que a conta exige |
 | Curva | "pelos dados" deixa o programa escolher; "constante" é para quando você sabe que o ritmo se mantém (o tanque esvaziando compensa o desgaste, por exemplo) |
 | Cai a partir da volta / + s por volta | a queda que você conhece e o treino não mostrou. Acumula: 0,3 a partir da volta 10 é +0,3 s na 10, +0,6 s na 11... |
 
-6. **Pneus digitados (sem treino)** — "+ Digitar pneu": o pneu e o **tempo
-   de volta** que você espera dele no mapa de combustível 1 (1:38.500, ou
-   98,5 em segundos). O consumo é o do treino dos outros pneus no mapa 1 (o
-   carro é o mesmo). Ele entra na tabela de pneus como os outros (vida,
-   queda), pode ser obrigatório, e entra na conta com ritmo **constante**: a
-   piora vem só da queda e da vida que você informar. Com o efeito de outro
-   mapa medido, ele ganha esse mapa também. A oscilação volta a volta é a do treino dos outros pneus (sem
-   treino nenhum, não há oscilação, e a faixa do Monte Carlo sai estreita
-   demais). Pneu que já tem treino nas sessões escolhidas não pode ser
-   digitado — vale o treino. Dá para calcular só com pneus digitados, sem
-   sessão aberta.
-7. **Tempos extras** — o que o treino sozinho na pista não mede: perda no meio
+6. **Voltas digitadas (stint sem gravação)** — "+ Digitar um stint": o pneu,
+   o mapa de combustível e o **tempo de cada volta**, na ordem, separados por
+   espaço (1:26.512 1:26.734 1:27.001...). Vira um stint como os gravados:
+   a curva sai das voltas. Mesmo pneu e mapa de um treino gravado: as
+   voltas somam a ele. Com menos de 5 voltas, só servem somadas a um treino
+   gravado. Dá para calcular só com stints digitados, sem sessão aberta.
+7. **Combustível sem consumo medido** — os pneus que não têm consumo medido
+   (treino com o consumo **desligado**, ou só voltas digitadas) aparecem
+   neste quadro: diga **quantas voltas o tanque dura** com eles. Vazio = o
+   tanque dura a prova toda, sem parar para reabastecer (o resultado
+   avisa).
+8. **Tempos extras** — o que o treino sozinho na pista não mede: perda no meio
    do pelotão, tráfego na saída do box, largada. Cada um conta **uma vez na
    prova**, **por volta** ou **por parada**, com um ± que diz o quanto você
    confia no número. Pode ser negativo (vácuo).
-8. **Calcular estratégia.** Os campos aceitam vírgula decimal (33,4). O que
-   você digitou fica guardado **por pista** e volta na próxima vez (sem
-   sessão aberta, fica guardado à parte e volta ao abrir o programa). Prova
-   longa com muitas paradas leva alguns segundos: a barra diz em que etapa a
-   conta está, e **Cancelar** a interrompe (o resultado anterior fica).
+9. **Confira "O que o treino cobre"** (abaixo) e **calcule.** Os campos aceitam
+   vírgula decimal (33,4). O que você digitou fica guardado **por pista** e
+   volta na próxima vez (sem sessão aberta, fica guardado à parte e volta ao
+   abrir o programa). Prova longa com muitas paradas leva alguns segundos: a
+   barra diz em que etapa a conta está, e **Cancelar** a interrompe (o
+   resultado anterior fica).
+
+### O que o treino cobre (confiança mínima)
+
+A área de baixo mostra, **antes** de calcular, uma linha por pneu × mapa
+considerados: as voltas (gravadas e digitadas), o consumo (medido, desligado
+no treino ou não medido), quanto o tanque dura, o **stint mais longo que a
+prova pode pedir** daquele pneu naquele mapa (a prova, limitada pela vida
+que você informar e pelo tanque), a **confiança** e **o que falta**:
+
+| Confiança | Quando | A conta |
+|---|---|---|
+| insuficiente | menos de 5 voltas limpas, ou o stint mais longo do treino tem menos de 1/3 do stint mais longo da prova (a conta não estende a curva mais que 3×) | **deixa de fora**, e diz "falta um stint de pelo menos N voltas" |
+| média | o mínimo, mas não a alta | usa, e diz o que daria confiança alta |
+| alta | 12 voltas limpas e um stint de 2/3 do mais longo da prova | usa |
+| sem treino | pneu (ou mapa) considerado sem nenhuma volta | — treine, digite as voltas, ou tire dos considerados |
+
+Com 5 voltas a degradação sai com ±0,19 s/volta, com 12 com ±0,06 (medido em
+12/09/2026). Pneu considerado sem treino é o jeito de o programa dizer o que
+falta: se você já sabe que ele é inviável, tire-o de "Pneus a considerar" (o
+mesmo vale para os mapas).
 
 Exemplo — 27 voltas, macio dura 14 e cai 0,3 s/volta a partir da 10ª,
 parada de 33,4 s, médio com ritmo constante e sem parar:
@@ -793,35 +820,18 @@ voltas, tanque de 100 L, macio no mapa 1 a 86,0 s e 4,0 L/volta, no mapa 3 a
 | 30 s | 30 macio · mapa 3, sem parar (o mapa 1 precisaria de uma parada) |
 | 5 s | macio no mapa 1, com uma parada |
 
-**O efeito do mapa é medido no seu treino**, não sai de tabela de fora.
-Basta **um pneu treinado em dois mapas**: a diferença de ritmo e de consumo
-entre eles vale para os outros pneus, que ganham a opção estimada ("Racing
-Medium · mapa 3"). Na tabela "O que o treino mediu" ela aparece como
-**estimado**, e uma nota diz o efeito medido ("do mapa 1 para o 3, +0,50 s
-por volta e consumo ×0,80, medido em Racing Soft"). Quando a estratégia
-escolhida usa uma opção estimada, o resultado avisa: a conta supõe que o mapa
-muda o ritmo e o consumo do mesmo jeito em todo pneu, e treinar aquele pneu
-naquele mapa tira a suposição. Treino todo num mapa só, com parada na prova:
-o resultado sugere treinar um stint em outro mapa.
+**O efeito do mapa é de cada combinação pneu + mapa**, medido no seu treino:
+o programa **não** leva o efeito de um pneu para outro (até a 0.16.0 levava).
+Para a conta pesar o macio no mapa 2, treine (ou digite as voltas de) o macio
+no mapa 2. Treino todo num mapa só, com parada na prova: o resultado sugere
+treinar outro mapa.
 
-### Os multiplicadores (Consumo × e Desgaste ×)
+### Os multiplicadores de consumo e desgaste
 
-Não são "aprendizado": entram na conta. Eles convertem o que você **mediu no
-treino** — com a sua tocada — para a prova:
-
-- **Consumo ×** multiplica os litros por volta medidos: muda quantas voltas
-  cabem no tanque (e no combustível inicial) e quanto se abastece.
-- **Desgaste ×** envelhece o pneu mais depressa: com ×2, a volta 6 da prova
-  vale a volta 12 do treino na curva do pneu, e a vida e a queda que você
-  informou encolhem na mesma proporção.
-
-A tocada não se perde: o que é multiplicado é o **seu** consumo e o **seu**
-desgaste, medidos. O que importa é a referência — os multiplicadores dizem
-quanto a prova é **mais** que o treino. Por isso a pergunta é "O treino teve
-os multiplicadores de consumo e desgaste da prova?": **Sim** (treinou no
-lobby da prova) e a conta usa o treino como foi; **Não** e os campos abrem.
-Os pneus digitados seguem a mesma regra: o tempo digitado vale como se fosse
-medido no treino.
+O programa **não pergunta** os multiplicadores da prova (desde a 0.17.0). No
+GT7 dá para abrir uma sala com as mesmas regras e multiplicadores da corrida,
+e o que a telemetria mede ali — o consumo do mapa que você usou e o desgaste
+com a sua tocada — já é o da prova. Treine assim.
 
 ### Prova por tempo
 
@@ -855,7 +865,10 @@ depois.
 ### Quantas paradas
 
 Você não informa o máximo de paradas: o regulamento só dá o mínimo (e os
-pneus obrigatórios, nas perguntas da prova). O programa começa no mínimo — ou no
+pneus obrigatórios, nas perguntas da prova). Para cada stint, a conta olha a
+curva do pneu, o tanque (o consumo medido naquele mapa, ou quanto você disse
+que o tanque dura) e o tempo de parada: troca de pneu quando compensa,
+mesmo que ele durasse a prova. O programa começa no mínimo — ou no
 que o tanque e a vida dos pneus exigem — e vai somando paradas enquanto o
 tempo total ainda pode melhorar; para quando duas contagens seguidas ficam
 piores que a melhor. A ordem dos stints não muda o tempo (cada um sai com o
@@ -921,12 +934,10 @@ nas voltas 0 a 4 e avaliada na volta 25 devolveu 18 s de tempo de volta.
 
 ### Cobertura do treino
 
-O topo da aba mostra, por pneu (e mapa de combustível), se dá para calcular
-(5 voltas bastam) e o que
-**melhoraria a conta**: um stint mais longo (12+ voltas) mostra onde o pneu
-começa a cair, e um segundo stint com o tanque bem diferente separa o pneu do
-combustível. Medido aqui: com 5 voltas a degradação sai com ±0,19 s/volta, com
-12 voltas ±0,06.
+Ver "O que o treino cobre (confiança mínima)", acima. Além do que falta, a
+conta melhora com um stint mais longo (mostra onde o pneu começa a cair) e
+com um segundo stint com o tanque bem diferente (separa o pneu do
+combustível).
 
 ### Separar o pneu do combustível (opcional)
 

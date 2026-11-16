@@ -12,6 +12,80 @@ etiqueta `vX.Y.Z` com o resumo dela (`git tag -n9` lista todas).
 
 ---
 
+## 0.17.0 — 16/11/2026 — Estratégia: confiança mínima, voltas digitadas e mapa por pneu
+
+O piloto listou o que o recurso de estratégia tem de cumprir e pediu para
+conferir e implementar o que faltasse. Já cumpria: prova por voltas ou por
+tempo; paradas e pneus obrigatórios na conta; curva do pneu estendida a partir
+de poucas voltas; vida do pneu opcional, com a curva decidindo se vale trocar
+(tempo de parada e tanque junto); autonomia pelo consumo medido em cada pneu
+e mapa; pneu e mapa rotulados à mão (o jogo não manda nenhum dos dois; o
+palpite de composto pela aderência não tem confiança para decidir sozinho).
+Faltava, e entrou — de novo em cópias isoladas, com a bateria inteira nos
+dois Pythons a cada etapa (423 → 435 → 445):
+
+**O efeito do mapa não passa de um pneu para outro.** A 0.16.0 estimava
+"médio no mapa 3" a partir do macio treinado nos mapas 1 e 3
+(`com_mapas_derivados`, `efeitos_dos_mapas`). O piloto pediu o contrário:
+o efeito do mapa é de cada combinação pneu + mapa, medida. Saíram as duas
+funções; só o treinado (ou digitado) vira opção da conta.
+
+**Confiança mínima** (`estrategia.confianca`, `stint_maximo`,
+`avaliar(exigir_confianca=True)`, que a aba sempre usa). Para uma opção (pneu
+· mapa) entrar na conta: 5 voltas limpas (medido em 12/09: com 5 a
+degradação sai com ±0,19 s/volta; com 12, ±0,06) e um stint de pelo menos
+1/3 do stint mais longo que a prova pode pedir dela — a prova, limitada pela
+vida informada e pelo tanque (a conta não estende a curva mais que 3×).
+Confiança alta: 12 voltas e 2/3. Abaixo do mínimo a opção fica fora e o
+resultado diz o que falta ("um stint de pelo menos 9 voltas"); confiança
+média na vencedora vira nota. Informar a vida do pneu diminui o treino que a
+conta exige. Pelo motor direto (`avaliar` sem o parâmetro) nada muda.
+
+**Consumo ligado ou desligado, e quanto o tanque dura.** Cada opção diz de
+onde vem o consumo (`consumo`: "medido", "desligado" — voltas gravadas sem
+o tanque baixar — ou "sem dado" — só voltas digitadas); o diálogo de stints
+mostra "combustível 3,20 L/volta" ou "consumo DESLIGADO" em cada stint
+(`analysis.consumo_do_stint`). Sem consumo medido, o piloto diz quantas
+voltas o tanque dura (`Corrida.autonomia_voltas`, quadro "Combustível sem
+consumo medido"); vazio = a prova toda, com aviso. O consumo medido sempre
+vale mais.
+
+**Voltas digitadas, volta a volta, por pneu e mapa**
+(`modelos_das_sessoes(digitadas=...)`, quadro "Voltas digitadas (stint sem
+gravação)"). No lugar do "pneu digitado" de um tempo só: o pneu, o mapa e o
+tempo de cada volta, separados por espaço. Vira um stint (idade 0, 1, 2...),
+com a curva saindo das voltas; mesmo pneu e mapa de um treino gravado, soma
+a ele (e o ajuste não separa pneu de combustível, porque as digitadas não
+têm tanque). Volta ruim digitada também fica fora como pico. Preferência
+antiga com um tempo só vira um stint de uma volta.
+
+**Sem os multiplicadores; tempo de parada obrigatório.** O piloto treina numa
+sala com as regras e os multiplicadores da prova, e o que a telemetria mede já
+é o da prova: a pergunta e os campos de consumo × e desgaste × saíram (o
+motor continua aceitando, com 1). "Tempo médio de cada parada" começa vazio e
+a conta não calcula sem ele (o botão do tempo medido preenche; o quadro dele
+aparece mesmo antes de rotular os pneus).
+
+**Pneus e mapas a considerar; o que o treino cobre.** "Pneus permitidos"
+virou "Pneus a considerar" (a regra e o que o piloto acha viável) e os mapas
+viraram uma lista fixa de 1 a 6, sempre à vista, com os do treino marcados de
+início (a lista lembra o que o piloto mexeu: `_Marcaveis.tocadas`). A área
+mostra "O que o treino cobre": uma linha por pneu × mapa considerados, com as
+voltas, o consumo, quanto o tanque dura, o stint mais longo da prova, a
+confiança e o que falta — pneu considerado sem treino aparece como "sem
+treino"; quem o piloto acha inviável sai dos considerados e deixa de ser
+pedido. Mapa de stint não marcado aparece como "1 (não marcado)". Botão
+"Rotular pneus e mapas..." na aba (abre o diálogo de stints).
+
+Conferido com a sessão real de treino de Road Atlanta de 25/10 (cópia): o
+arquivo, sem a coluna de mapa, abre; a conta sai coerente; médio obrigatório
+sem treino de médio explica em vez de inventar.
+
+**Testes:** `test_confianca_estrategia.py` (15), `test_treino_estrategia.py`
+(8); os de propagação viraram testes de que ela não existe; os da aba,
+para o tempo de parada obrigatório, as voltas digitadas e o fim dos
+multiplicadores. Inventário da interface regravado.
+
 ## 0.16.0 — 16/11/2026 — Estratégia por perguntas e mapa de combustível
 
 O piloto pediu: a aba Estratégia por perguntas (lista suspensa e caixas de

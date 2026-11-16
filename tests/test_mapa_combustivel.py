@@ -126,47 +126,32 @@ class ModelosPorMapa(unittest.TestCase):
 
 
 def _treino_tres_pneus():
-    """Macio nos mapas 1 e 3; médio e duro só no 1."""
+    """Macio e médio nos mapas 1 e 3; duro só no 1."""
     return est.modelos_das_sessoes(
         [_com_mapa(MACIO, 86.0, 4.0, 1), _com_mapa(MACIO, 86.5, 3.2, 3, semente=2),
          _com_mapa(MEDIO, 87.0, 3.6, None, semente=3),
+         _com_mapa(MEDIO, 87.4, 2.9, 3, semente=5),
          _com_mapa(DURO, 88.0, 3.0, 1, semente=4)], forma="constante")
 
 
-class EfeitoDoMapa(unittest.TestCase):
+class MapaNaoPassaDeUmPneuParaOutro(unittest.TestCase):
+    """0.17.0: o efeito do mapa é de cada combinação pneu + mapa. O duro só
+    foi treinado no mapa 1, então não existe "duro no mapa 3" — nem que o
+    macio e o médio tenham sido treinados no 3 (a 0.16.0 estimava)."""
 
-    def test_efeito_medido_no_pneu_dos_dois_mapas(self):
-        e = est.efeitos_dos_mapas(_treino_tres_pneus())
-        self.assertEqual(list(e), [(1, 3)])
-        self.assertAlmostEqual(e[(1, 3)]["dt_s"], 0.5, delta=0.05)
-        self.assertAlmostEqual(e[(1, 3)]["consumo_x"], 0.8, places=6)
-        self.assertEqual(e[(1, 3)]["pneus"], [MACIO])
+    def test_so_as_combinacoes_treinadas(self):
+        m = _treino_tres_pneus()
+        self.assertEqual(sorted(m), sorted([MACIO, MACIO + " · mapa 3", MEDIO,
+                                            MEDIO + " · mapa 3", DURO]))
+        self.assertFalse(hasattr(est, "com_mapas_derivados"))
+        self.assertFalse(any(x.get("derivado") for x in m.values()))
 
-    def test_os_outros_pneus_ganham_o_mapa_estimado(self):
-        base = _treino_tres_pneus()
-        m = est.com_mapas_derivados(base)
-        medio3 = m[MEDIO + " · mapa 3"]
-        self.assertTrue(medio3["derivado"])
-        self.assertEqual(medio3["derivado"]["de"], MEDIO)
-        self.assertAlmostEqual(medio3["media_s"] - base[MEDIO]["media_s"],
-                               medio3["derivado"]["dt_s"], places=9)
-        self.assertAlmostEqual(medio3["consumo_l_volta"], 3.6 * 0.8, places=6)
-        self.assertIn(DURO + " · mapa 3", m)
-        # quem foi treinado não é trocado por estimativa
-        self.assertNotIn("derivado", m[MACIO + " · mapa 3"])
-        self.assertEqual(len(m), len(base) + 2)
-
-    def test_sem_dois_mapas_no_mesmo_pneu_nada_e_estimado(self):
-        m = est.modelos_das_sessoes([_com_mapa(MACIO, 86.0, 4.0, 1),
-                                     _com_mapa(MEDIO, 87.0, 3.2, 3, semente=2)],
-                                    forma="constante")
-        self.assertEqual(est.com_mapas_derivados(m), m)
-
-    def test_pneu_digitado_tambem_ganha_o_mapa(self):
-        m = dict(_treino_tres_pneus())
-        m["Racing Medium"] = est.modelo_manual("Racing Medium", 87.2, 3.5, 0.1)
-        d = est.com_mapas_derivados(m)
-        self.assertAlmostEqual(d[MEDIO + " · mapa 3"]["consumo_l_volta"], 3.5 * 0.8)
+    def test_a_conta_nao_inventa_o_duro_no_mapa_3(self):
+        m = _treino_tres_pneus()
+        res = est.avaliar(est.Corrida(30, perda_pit_s=30.0, tanque_l=100.0),
+                          m, n_mc=50)
+        for e in res["finalistas"]:
+            self.assertNotIn(DURO + " · mapa 3", [c for c, _n in e["stints"]])
 
 
 def _corrida_economia(perda_pit_s, voltas=30, **kw):
@@ -202,16 +187,6 @@ class ConsumoEscolheOMapa(unittest.TestCase):
         self.assertEqual(est.descrever({"stints": [(MACIO, 12), (MACIO, 18)]}),
                          "12 Racing Soft → 18 Racing Soft")
 
-    def test_estimado_na_vencedora_e_explicado(self):
-        m = est.com_mapas_derivados(est.modelos_das_sessoes(
-            [_com_mapa(MEDIO, 86.0, 4.0, 1), _com_mapa(MEDIO, 86.5, 3.2, 3, semente=2),
-             _com_mapa(MACIO, 85.5, 4.2, 1, semente=3)], forma="constante"))
-        c = _corrida_economia(40.0, compostos_obrigatorios=[MACIO], paradas_min=0)
-        res = est.avaliar(c, m, n_mc=100)
-        usados = [x for x, _n in res["melhor"]["stints"]]
-        if MACIO + " · mapa 3" in usados:
-            self.assertTrue(any("não foi treinado" in n_ for n_ in res["notas"]))
-
     def test_treino_num_mapa_so_sugere_outro(self):
         m = est.modelos_das_sessoes([_com_mapa(MACIO, 86.0, 4.0, 1)], forma="constante")
         res = est.avaliar(_corrida_economia(30.0), m, n_mc=50)
@@ -223,7 +198,7 @@ class ConsumoEscolheOMapa(unittest.TestCase):
 class RegrasPorPneu(unittest.TestCase):
 
     def setUp(self):
-        self.m = est.com_mapas_derivados(_treino_tres_pneus())
+        self.m = _treino_tres_pneus()
 
     def test_dureza(self):
         self.assertEqual(est.dureza("Racing Medium"), "Médio")
@@ -246,7 +221,7 @@ class RegrasPorPneu(unittest.TestCase):
                               compostos_disponiveis=[MACIO, MEDIO])
         res = est.avaliar(c, self.m, n_mc=50)
         self.assertIn("Duro", res["erro"])
-        self.assertIn("permitidos", res["erro"])
+        self.assertIn("considerados", res["erro"])
 
     def test_vida_e_queda_do_pneu_valem_em_todos_os_mapas(self):
         c = _corrida_economia(30.0, vida_pneu={MACIO: 8}, queda_pneu={MACIO: (2, 0.5)})
@@ -329,6 +304,10 @@ class DialogoDeStints(unittest.TestCase):
         caixas = [w for w in self._todos(jan) if w.winfo_class() == "TCombobox"
                   and tuple(w.cget("values")) == tuple(ses.MAPAS_COMBUSTIVEL)]
         self.assertGreaterEqual(len(caixas), 2)      # a da sessão e a do stint
+        # 0.17.0: o diálogo diz se o consumo estava ligado na sala
+        textos = [str(w.cget("text")) for w in self._todos(jan)
+                  if w.winfo_class() == "TLabel"]
+        self.assertTrue(any("combustível 3,00 L/volta" in t for t in textos), textos)
         caixas[0].set("4")
         caixas[0].event_generate("<<ComboboxSelected>>")
         self.app.update()

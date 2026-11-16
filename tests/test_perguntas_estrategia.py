@@ -60,6 +60,7 @@ class Perguntas(unittest.TestCase):
                                             self.arquivos.__getitem__)
         self.p.pack()
         self.p.mostrar(self.macio)
+        self.p.var_parada.set("30")         # obrigatório desde a 0.17.0
 
     def tearDown(self):
         self.p.destroy()
@@ -136,6 +137,7 @@ class Perguntas(unittest.TestCase):
 
     def test_obrigatorio_sem_treino_explica_no_resultado(self):
         p = self.p
+        p._pneus[MACIO]["vida"].set("9")     # o macio com o treino mínimo
         p.var_tem_obrig.set(True)
         p.sel_obrig.marcar(["Duro"])
         res = p.calcular_agora()
@@ -162,18 +164,25 @@ class Perguntas(unittest.TestCase):
             p.montar_corrida()
         self.assertIn("marque quais", str(ctx.exception))
 
-    def test_mapas_aparecem_so_com_mais_de_um(self):
+    def test_mapas_a_considerar(self):
+        # 0.17.0: sempre à vista, de 1 a 6; de início, os mapas do treino
         p = self.p
-        self.assertFalse(self._visivel(p.l_mapas))
+        self.assertTrue(self._visivel(p.l_mapas))
+        menu = p.sel_mapas.menu
+        self.assertEqual([menu.entrycget(i, "label") for i in range(menu.index("end") + 1)],
+                         ["mapa %d" % i for i in range(1, 7)])
+        self.assertEqual(p.sel_mapas.marcadas(), ["mapa 1"])
         self._com("mapa3.db")
         self.assertIn(MACIO + " · mapa 3", p._modelos)
-        self.assertTrue(self._visivel(p.l_mapas))
         self.assertEqual(p.sel_mapas.marcadas(), ["mapa 1", "mapa 3"])
         self.assertEqual(set(p.montar_corrida().compostos_disponiveis),
                          {MACIO, MACIO + " · mapa 3"})
         p.sel_mapas.vars["mapa 3"].set(False)
+        p.sel_mapas._mudou("mapa 3")                     # o piloto desmarcou
         self.assertEqual(p.montar_corrida().compostos_disponiveis, [MACIO])
-        self.assertEqual(p.estado()["mapas_fora"], ["mapa 3"])
+        self.assertEqual(p.estado()["mapas"], ["mapa 1"])
+        p._recalcular_modelos()                          # não volta a marcar
+        self.assertEqual(p.sel_mapas.marcadas(), ["mapa 1"])
 
     def test_combustivel_da_largada(self):
         p = self.p
@@ -190,19 +199,27 @@ class Perguntas(unittest.TestCase):
         p.var_comb_fixo.set("Não")
         self.assertIsNone(p.montar_corrida().combustivel_inicial_l)
 
-    def test_multiplicadores(self):
+    def test_multiplicadores_sairam(self):
+        # 0.17.0: o piloto treina numa sala com as regras e os multiplicadores
+        # da prova; o que a telemetria mede já é o da prova
         p = self.p
-        self.assertFalse(self._visivel(p.fr_mult))
-        p.var_mult_iguais.set("Não")
-        p._regras_mudaram()
-        self.assertTrue(self._visivel(p.fr_mult))
-        p.var_mcons.set("2")
-        p.var_mdesg.set("1,5")
-        c = p.montar_corrida()
-        self.assertEqual((c.mult_consumo, c.mult_desgaste), (2.0, 1.5))
-        p.var_mult_iguais.set("Sim")
+        for nome in ("var_mult_iguais", "var_mcons", "var_mdesg", "fr_mult"):
+            self.assertFalse(hasattr(p, nome), nome)
         c = p.montar_corrida()
         self.assertEqual((c.mult_consumo, c.mult_desgaste), (1.0, 1.0))
+        self.assertNotIn("consumo", p.estado())
+
+    def test_tempo_de_parada_e_obrigatorio(self):
+        p = self.p
+        p.var_parada.set("")
+        with self.assertRaises(ValueError) as ctx:
+            p.montar_corrida()
+        self.assertIn("é obrigatório", str(ctx.exception))
+        novo = ui_report.PainelEstrategia(self.raiz, lambda: [], self.arquivos.__getitem__)
+        try:
+            self.assertEqual(novo.var_parada.get(), "")    # começa vazio
+        finally:
+            novo.destroy()
 
     # ---- guardar e reabrir ---------------------------------------------
     def test_respostas_ficam_guardadas(self):
@@ -220,6 +237,7 @@ class Perguntas(unittest.TestCase):
             a.sel_permitidos.marcar(["Macio", "Médio"])
             a.var_comb_fixo.set("Sim")
             a.var_comb_ini.set("45")
+            a.var_parada.set("31")
             a.var_tem_parada.set(False)                # o piloto mudou de ideia
             a._guardar()
         finally:
@@ -246,7 +264,7 @@ class Perguntas(unittest.TestCase):
         # como a 0.15.0 guardava: sem as respostas, com os valores
         antiga = {"Road Atlanta": {
             "voltas": "20", "paradas_min": "2", "combustivel_inicial": "40",
-            "consumo": "1,5", "desgaste": "1",
+            "consumo": "1,5", "desgaste": "1", "parada": "30",
             "pneus": {MACIO: {"obrigatorio": True, "vida": "12"}}}}
         p = ui_report.PainelEstrategia(self.raiz, lambda: [], self.arquivos.__getitem__,
                                        ler_preferencias=antiga.get)
@@ -256,12 +274,12 @@ class Perguntas(unittest.TestCase):
             self.assertTrue(p.var_tem_obrig.get())
             self.assertEqual(p.sel_obrig.marcadas(), ["Macio"])
             self.assertEqual(p.var_comb_fixo.get(), "Sim")
-            self.assertEqual(p.var_mult_iguais.get(), "Não")
             c = p.montar_corrida()
             self.assertEqual((c.voltas, c.paradas_min), (20, 2))
             self.assertEqual(c.compostos_obrigatorios, [MACIO])
             self.assertAlmostEqual(c.combustivel_inicial_l, 40.0)
-            self.assertAlmostEqual(c.mult_consumo, 1.5)
+            # os multiplicadores saíram (0.17.0): o treino é na sala da prova
+            self.assertEqual((c.mult_consumo, c.mult_desgaste), (1.0, 1.0))
             self.assertEqual(c.vida_pneu, {MACIO: 12})
         finally:
             p.destroy()

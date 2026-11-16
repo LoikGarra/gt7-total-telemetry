@@ -523,7 +523,8 @@ class App(tk.Tk):
         self.painel_estr = ui_report.PainelEstrategia(
             self.tab_estr, ses.listar_sessoes, ses.carregar,
             ler_preferencias=ler_estrategia,
-            gravar_preferencias=gravar_estrategia)
+            gravar_preferencias=gravar_estrategia,
+            abrir_stints=self._abrir_stints)
         self.painel_estr.pack(fill="both", expand=True)
         self.painel_voltas = ui_report.PainelVoltas(self.tab_voltas)
         self.painel_voltas.pack(fill="both", expand=True)
@@ -1929,6 +1930,14 @@ class App(tk.Tk):
                 i["g_teto"], i["temp_trabalho"], i["temp_pico"],
                 ("ganhando ritmo ainda" if i.get("aquecendo")
                  else "degradação %+.3f G/volta" % i["degradacao_g_por_volta"]))
+            # consumo ligado ou desligado na sala, pelo tanque (0.17.0)
+            consumo = an.consumo_do_stint(
+                [self.sessao.voltas[p] for p in it.get("posicoes", [])
+                 if 0 <= p < len(self.sessao.voltas)])
+            if consumo is not None:
+                linha += (" · combustível %s L/volta" % ("%.2f" % consumo).replace(".", ",")
+                          if consumo > 0 else
+                          " · consumo DESLIGADO (o tanque não baixou)")
             ttk.Label(quadro, text=linha, foreground=MUTED).grid(
                 row=0, column=0, columnspan=3, sticky="w", padx=8, pady=(4, 0))
 

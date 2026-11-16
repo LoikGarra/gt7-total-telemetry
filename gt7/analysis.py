@@ -1348,6 +1348,20 @@ def _referencias_do_carro(sessao: Session) -> Dict[str, Dict[str, Any]]:
     return saida
 
 
+def consumo_do_stint(voltas: Sequence[Lap]) -> Optional[float]:
+    """Litros por volta de um stint pelo tanque: o do começo da 1ª volta
+    menos o do fim da última, dividido pelas voltas (0.17.0). 0 = o tanque
+    não baixou (consumo desligado na sala); None = sem dado de combustível."""
+    com = [v for v in voltas if v.amostras]
+    if not com:
+        return None
+    f0, f1 = com[0].canal("fuel"), com[-1].canal("fuel")
+    if not f0 or not f1:
+        return None
+    gasto = f0[0] - f1[-1]
+    return gasto / len(com) if gasto > 0.5 else 0.0
+
+
 def identificar_composto(sessao: Session) -> List[Dict[str, Any]]:
     """Palpite de composto para cada stint da sessão.
 

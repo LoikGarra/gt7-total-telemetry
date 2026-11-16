@@ -243,7 +243,7 @@ class TempoDaParadaMedido(unittest.TestCase):
             while pilha:
                 w = pilha.pop()
                 pilha.extend(w.winfo_children())
-                if w.winfo_class() == "TButton" and "Tempo de cada parada" in str(w.cget("text")):
+                if w.winfo_class() == "TButton" and "Tempo médio de cada parada" in str(w.cget("text")):
                     botoes.append(w)
             self.assertEqual(len(botoes), 1)
             self.assertIn("33,0", botoes[0].cget("text"))

@@ -127,34 +127,37 @@ Para investigar: `GT7_LOG=DEBUG`; o log fica em `logs/`.
 
 - Módulo de IA (`gt7/ai.py`, aba Comparar) está **parado** — não mexer nem
   migrar modelos sem pedido.
-- Estratégia: o piloto responde as perguntas da prova (aba por perguntas
-  desde a 0.16.0: voltas/tempo, parada obrigatória, pneus obrigatórios e
-  permitidos POR DUREZA — `est.dureza`/`cumpre` —, combustível da largada,
-  multiplicadores; campo escondido não entra na conta) e o treino entra de
-  várias sessões. Ele raciocina com um stint por pneu, pneu e combustível
-  juntos — separar os dois é sugestão, não requisito. Cada stint da conta é
-  um PNEU NUM MAPA DE COMBUSTÍVEL (`chave_opcao`; mapa marcado por stint em
-  "Pneus / stints...", `Lap.mapa`; sem marcar = mapa 1 e a chave é só o
-  pneu); o efeito do mapa é medido no treino (`efeitos_dos_mapas`) e
-  estendido aos outros pneus (`com_mapas_derivados`). O consumo NÃO se
-  digita (o piloto pediu: depende da tocada e do mapa) — não voltar a pedir;
-  toda conta de combustível passa por `_consumo()`. Prova por voltas ou por
+- Estratégia — os requisitos do piloto (16/11/2026; ESTADO §14, pedido 15):
+  ele responde as perguntas da prova (voltas/tempo, parada obrigatória,
+  pneus obrigatórios POR DUREZA — `est.dureza`/`cumpre` —, pneus e mapas
+  A CONSIDERAR, combustível da largada, tempo médio de parada OBRIGATÓRIO;
+  campo escondido não entra na conta) e o treino entra de várias sessões e
+  de stints DIGITADOS volta a volta (`digitadas=`). SEM multiplicadores: ele
+  treina na sala com os da prova — não voltar a perguntar. Ele raciocina com
+  um stint por pneu, pneu e combustível juntos — separar os dois é sugestão,
+  não requisito. Cada stint da conta é um PNEU NUM MAPA DE COMBUSTÍVEL
+  (`chave_opcao`; mapa marcado por stint em "Pneus / stints...", `Lap.mapa`;
+  sem marcar = mapa 1 e a chave é só o pneu); o efeito do mapa é de CADA
+  combinação pneu + mapa — nunca propagar de um pneu para outro (a 0.16.0
+  propagava e saiu). Confiança mínima por opção (`confianca`: 5 voltas e
+  1/3 do stint mais longo da prova; a aba usa `exigir_confianca=True`).
+  Consumo vem da telemetria (`consumo`: medido/desligado/sem dado); sem
+  medida, o piloto diz quanto o tanque dura (`autonomia_voltas`). O consumo
+  NÃO se digita — não voltar a pedir; toda conta de combustível passa por
+  `_consumo()`. Prova por voltas ou por
   tempo (`Corrida(duracao_s=...)`): a por tempo tem caminho próprio
   (`_avaliar_por_tempo`) e compara pelo tempo equivalente (`_pontos`).
   Quantas paradas a CONTA decide (`enumerar`, busca por conjunto de opções +
   programação dinâmica com prefixos guardados, `_divisoes_com_prefixos`,
   sobe paradas até piorar duas vezes); o piloto só dá o mínimo e os pneus
-  obrigatórios — não voltar a pedir máximo de paradas. Pneu sem treino pode
-  ser digitado (`modelo_manual`, constante, mapa 1). Com combustível inicial
+  obrigatórios — não voltar a pedir máximo de paradas. Com combustível inicial
   fixado, a ordem importa: cada pneu abre a prova, e o 2º stint depende do
   1º (a sobra) — a programação dinâmica continua exata pelo `usado`;
   conferir contra a força bruta se mexer. Otimização do motor tem de dar o
   MESMO resultado (`tests/test_motor_estrategia.py` compara com o jeito
   antigo); o Monte Carlo sorteia os pneus na ordem dos stints (`_na_ordem`),
-  nunca na de um `set`. Os multiplicadores (consumo ×, desgaste ×) ficam:
-  são aplicados ao que foi medido no treino (supõem treino a ×1). Voltas
-  ruins em sequência são incidente, não desgaste (`_voltas_atipicas`, acima
-  do melhor ritmo dos dois lados).
+  nunca na de um `set`. Voltas ruins em sequência são incidente, não
+  desgaste (`_voltas_atipicas`, acima do melhor ritmo dos dois lados).
 - Replay: o jogo manda o pedal no fundo alternando 254/255 (ao vivo, 255
   estável com o mesmo controle) — não é o controle; as barras do Painel
   andam em passos de 1% (`gt7_monitor.pedal`).

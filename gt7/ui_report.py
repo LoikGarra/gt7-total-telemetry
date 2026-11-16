@@ -1360,13 +1360,15 @@ class _Marcaveis:
     """Lista suspensa com caixas de marcar (0.16.0): um botão que abre a
     lista e mostra o que está marcado ("Médio, Macio"). Cada opção guarda a
     marca mesmo quando some da lista e volta (pneu que entra e sai das
-    sessões escolhidas)."""
+    sessões escolhidas). `tocadas` (0.17.0): as opções que o piloto marcou
+    ou desmarcou à mão — `sugerir` não mexe nelas."""
 
     def __init__(self, master, vazio: str = "escolher", ao_mudar=None):
         self._vazio = vazio
         self._ao_mudar = ao_mudar
         self._ordem: List[str] = []
         self.vars: Dict[str, tk.BooleanVar] = {}
+        self.tocadas: set = set()
         self.botao = ttk.Menubutton(master, text=vazio, width=24)
         self.menu = tema.menu(self.botao, selectcolor=tema.TEXTO)
         self.botao["menu"] = self.menu
@@ -1382,7 +1384,15 @@ class _Marcaveis:
             v = self.vars.get(n)
             if v is None:
                 v = self.vars[n] = tk.BooleanVar(value=padrao)
-            self.menu.add_checkbutton(label=n, variable=v, command=self._mudou)
+            self.menu.add_checkbutton(label=n, variable=v,
+                                      command=lambda n=n: self._mudou(n))
+        self._texto()
+
+    def sugerir(self, nomes: Sequence[str]) -> None:
+        """Marca as opções `nomes` que o piloto não mexeu."""
+        for n in nomes:
+            if n not in self.tocadas:
+                self.vars.setdefault(n, tk.BooleanVar(value=True)).set(True)
         self._texto()
 
     def marcar(self, nomes: Sequence[str], padrao_resto: Optional[bool] = False
@@ -1408,10 +1418,32 @@ class _Marcaveis:
         marc = self.marcadas()
         self.botao.configure(text=", ".join(marc) if marc else self._vazio)
 
-    def _mudou(self) -> None:
+    def _mudou(self, nome: Optional[str] = None) -> None:
+        if nome:
+            self.tocadas.add(nome)
         self._texto()
         if self._ao_mudar:
             self._ao_mudar()
+
+
+_MAPAS_ROTULOS = ["mapa %d" % i for i in range(1, 7)]
+
+
+def _separar_voltas(texto: str) -> List[str]:
+    """Os tempos digitados de um stint: separados por espaço, quebra de
+    linha ou ponto e vírgula (a vírgula é a decimal: 1:26,5)."""
+    return [t for t in texto.replace(";", " ").split() if t]
+
+
+def _texto_consumo(m: Dict[str, Any]) -> str:
+    """O consumo de uma opção para a tela: medido, desligado ou sem dado."""
+    if m.get("consumo_l_volta", 0.0) > 0:
+        return "%s L/volta" % tc.num(m["consumo_l_volta"], 2)
+    if m.get("consumo") == "desligado":
+        return "desligado no treino"
+    if m.get("consumo") == "sem dado":
+        return "não medido (digitadas)"
+    return "—"
 
 
 def _descrever_curto(estrategia: Dict[str, Any]) -> str:
@@ -1467,7 +1499,8 @@ class PainelEstrategia(ttk.Frame):
     """
 
     def __init__(self, master, listar_sessoes=None, carregar_sessao=None,
-                 ler_preferencias=None, gravar_preferencias=None):
+                 ler_preferencias=None, gravar_preferencias=None,
+                 abrir_stints=None):
         super().__init__(master)
         from . import session as ses
         self._listar = listar_sessoes or ses.listar_sessoes
@@ -1477,26 +1510,33 @@ class PainelEstrategia(ttk.Frame):
         # fora (o monitor grava no gt7_config.json); None = não guarda.
         self._ler_pref = ler_preferencias
         self._gravar_pref = gravar_preferencias
+        # abre o "Pneus / stints..." da aba Sessão (0.17.0); None = sem botão
+        self._abrir_stints = abrir_stints
         self._pista_pref: Optional[str] = None
         self._cache: Dict[str, Session] = {}
         self.sessao: Optional[Session] = None
         self._outras: List[str] = []          # caminhos de outras sessões incluídas
-        # _modelos = os do treino (_treinados) + os pneus digitados
+        # as opções da conta (pneu · mapa), do treino gravado e das voltas
+        # digitadas (_treinados é o mesmo conjunto, mantido pelo nome antigo)
         self._modelos: Dict[str, Any] = {}
         self._treinados: Dict[str, Any] = {}
         self._pneus: Dict[str, Dict[str, tk.Variable]] = {}
         self._extras: List[Dict[str, Any]] = []
-        # pneus sem treino: o piloto digita o pneu, o tempo de volta e, se
-        # quiser, o consumo (0.14.0)
+        # stints que o piloto não gravou: pneu, mapa e o tempo de cada volta
+        # (0.17.0; antes, um tempo só, constante)
         self._manuais: List[Dict[str, tk.StringVar]] = []
         self._avisos_manuais: List[str] = []
+        # voltas que o tanque dura, nas opções sem consumo medido (0.17.0)
+        self._autonomia: Dict[str, tk.StringVar] = {}
         self._ultimo: Optional[Dict[str, Any]] = None
         self._calculando = False
 
         # ---- a prova -------------------------------------------------
         # Por perguntas (0.16.0): cada regra é uma pergunta, e o campo dela
         # só aparece quando ela vale ("Tem parada obrigatória" marcado abre
-        # "quantas"). Os valores ficam guardados mesmo escondidos.
+        # "quantas"). Os valores ficam guardados mesmo escondidos. Sem os
+        # multiplicadores (0.17.0): o piloto treina numa sala com os da prova,
+        # e o que a telemetria mede já é o da prova.
         prova = ttk.LabelFrame(self, text="A prova: o regulamento")
         prova.pack(fill="x", pady=(0, 4))
         # por voltas ou por tempo (no GT7, a por tempo acaba na primeira
@@ -1505,18 +1545,16 @@ class PainelEstrategia(ttk.Frame):
         self.var_voltas = tk.StringVar(value="27")
         self.var_duracao = tk.StringVar(value="60")
         self.var_pmin = tk.StringVar(value="0")
-        self.var_parada = tk.StringVar(value="30")
+        # obrigatório (0.17.0): começa vazio, o piloto informa
+        self.var_parada = tk.StringVar(value="")
         self.var_var_parada = tk.StringVar(value="0,5")
         self.var_tanque = tk.StringVar(value="100")
         # vazio = larga com o que o 1º stint precisa
         self.var_comb_ini = tk.StringVar(value="")
-        self.var_mcons = tk.StringVar(value="1")
-        self.var_mdesg = tk.StringVar(value="1")
         self.var_tem_parada = tk.BooleanVar(value=False)
         self.var_tem_obrig = tk.BooleanVar(value=False)
         self.var_permitidos = tk.StringVar(value=_PERMITIDOS[0])
         self.var_comb_fixo = tk.StringVar(value=_NAO_SIM[0])
-        self.var_mult_iguais = tk.StringVar(value=_SIM_NAO[0])
         regras = lambda _e=None: self._regras_mudaram()  # noqa: E731
 
         esq = ttk.Frame(prova)
@@ -1568,31 +1606,26 @@ class PainelEstrategia(ttk.Frame):
         ttk.Label(self.fr_obrig, text="Quais:").pack(side="left", padx=(8, 0))
         self.sel_obrig = _Marcaveis(self.fr_obrig, "escolha os pneus", regras)
         self.sel_obrig.botao.pack(side="left", padx=(4, 0))
-        # 4) pneus permitidos
-        l4 = linha(esq, "Pneus permitidos:")
+        # 4) pneus a considerar: os que a regra permite e o piloto acha
+        #    viáveis — o que fica de fora não precisa de treino (0.17.0)
+        l4 = linha(esq, "Pneus a considerar:")
         lista(l4, self.var_permitidos, _PERMITIDOS, 9)
         self.fr_permitidos = ttk.Frame(l4)
         self.sel_permitidos = _Marcaveis(self.fr_permitidos, "nenhum", regras)
         self.sel_permitidos.botao.pack(side="left", padx=(8, 0))
-        # 5) mapas de combustível: só aparece quando o treino tem mais de um
-        self.l_mapas = linha(dir_, "Mapas de combustível que a conta pode usar:")
+        # 5) mapas de combustível a considerar (1 a 6; de início, os do treino)
+        self.l_mapas = linha(dir_, "Mapas de combustível a considerar:")
         self.sel_mapas = _Marcaveis(self.l_mapas, "nenhum", regras)
         self.sel_mapas.botao.pack(side="left", padx=(6, 0))
+        self.sel_mapas.opcoes(_MAPAS_ROTULOS)
         # 6) combustível da largada
         self.l_comb = linha(dir_, "O evento fixa o combustível da largada?")
         lista(self.l_comb, self.var_comb_fixo, _NAO_SIM, 4)
         self.fr_comb = ttk.Frame(self.l_comb)
         campo(self.fr_comb, "Litros na largada:", self.var_comb_ini, 5)
-        # 7) multiplicadores
-        l7 = linha(dir_, "O treino teve os multiplicadores de consumo e "
-                         "desgaste da prova?")
-        lista(l7, self.var_mult_iguais, _SIM_NAO, 4)
-        self.fr_mult = ttk.Frame(l7)
-        campo(self.fr_mult, "Consumo ×", self.var_mcons, 4)
-        campo(self.fr_mult, "Desgaste ×", self.var_mdesg, 4)
-        # 8) a parada e o tanque
+        # 7) a parada (obrigatória) e o tanque
         l8 = linha(dir_)
-        ttk.Label(l8, text="Tempo de cada parada (s):").pack(side="left")
+        ttk.Label(l8, text="Tempo médio de cada parada (s):").pack(side="left")
         ttk.Entry(l8, textvariable=self.var_parada, width=6).pack(side="left",
                                                                  padx=(4, 0))
         campo(l8, "± variação (s):", self.var_var_parada, 5)
@@ -1607,8 +1640,6 @@ class PainelEstrategia(ttk.Frame):
         # parada obrigatória", combustível preenchido marca "Sim".
         self.var_pmin.trace_add("write", lambda *_a: self._valor_responde())
         self.var_comb_ini.trace_add("write", lambda *_a: self._valor_responde())
-        self.var_mcons.trace_add("write", lambda *_a: self._valor_responde())
-        self.var_mdesg.trace_add("write", lambda *_a: self._valor_responde())
         self._tipo_mudou()
 
         meio = ttk.Frame(self)
@@ -1616,9 +1647,8 @@ class PainelEstrategia(ttk.Frame):
         # ---- pneus ---------------------------------------------------
         self.fr_pneus = ttk.LabelFrame(meio, text="Pneus (do treino e digitados)")
         self.fr_pneus.pack(side="left", fill="both", expand=True, padx=(0, 4))
-        # à direita, o que o treino não mede: tempos extras e pneus digitados
-        # (a coluna da tabela de pneus é a mais alta; empilhar aqui poupa
-        # altura para o resultado)
+        # à direita, o que o treino gravado não traz: tempos extras, stints
+        # digitados e o tanque das opções sem consumo medido
         direita = ttk.Frame(meio)
         direita.pack(side="left", fill="both", expand=True)
         # ---- tempos extras -------------------------------------------
@@ -1628,13 +1658,18 @@ class PainelEstrategia(ttk.Frame):
         self.fr_extras.pack(fill="x")
         ttk.Button(fr_ex, text="+ Adicionar tempo extra",
                    command=self._novo_extra).pack(anchor="w", padx=6, pady=4)
-        # ---- pneus digitados (sem treino) ----------------------------
-        fr_man = ttk.LabelFrame(direita, text="Pneus digitados (sem treino)")
+        # ---- stints digitados (sem gravação) -------------------------
+        fr_man = ttk.LabelFrame(direita, text="Voltas digitadas (stint sem gravação)")
         fr_man.pack(fill="x", pady=(4, 0))
         self.fr_manuais = ttk.Frame(fr_man)
         self.fr_manuais.pack(fill="x")
-        ttk.Button(fr_man, text="+ Digitar pneu",
+        ttk.Button(fr_man, text="+ Digitar um stint",
                    command=self._novo_manual).pack(anchor="w", padx=6, pady=4)
+        # ---- tanque das opções sem consumo medido --------------------
+        fr_aut = ttk.LabelFrame(direita, text="Combustível sem consumo medido")
+        fr_aut.pack(fill="x", pady=(4, 0))
+        self.fr_autonomia = ttk.Frame(fr_aut)
+        self.fr_autonomia.pack(fill="x")
 
         # ---- ações ---------------------------------------------------
         barra = ttk.Frame(self)
@@ -1650,6 +1685,9 @@ class PainelEstrategia(ttk.Frame):
         self.btn_cancelar.pack(side="left", padx=(6, 0))
         ttk.Button(barra, text="Sessões de treino...",
                    command=self._escolher_sessoes).pack(side="left", padx=(8, 0))
+        if self._abrir_stints is not None:
+            ttk.Button(barra, text="Rotular pneus e mapas...",
+                       command=self._abrir_stints).pack(side="left", padx=(6, 0))
         self.lbl_sessoes = ttk.Label(barra, foreground=MUTED, text="")
         self.lbl_sessoes.pack(side="left", padx=(10, 0))
         self.lbl = ttk.Label(barra, foreground=MUTED, text="")
@@ -1659,6 +1697,7 @@ class PainelEstrategia(ttk.Frame):
         self.area.pack(fill="both", expand=True)
         self._desenhar_pneus()
         self._desenhar_manuais()
+        self._desenhar_autonomia()
         self._desenhar_extras()
 
     # ------------------------------------------------------------------
@@ -1704,16 +1743,15 @@ class PainelEstrategia(ttk.Frame):
         tempo = self._por_tempo()
         self.ent_voltas.state(["disabled"] if tempo else ["!disabled"])
         self.ent_duracao.state(["!disabled"] if tempo else ["disabled"])
-        nota = ("Quantas paradas fazer, a conta decide; marque só o que o "
-                "regulamento obriga. Tempo de cada parada = tudo que ela custa "
-                "contra uma volta sem parar (entrar, trocar, abastecer, sair). "
-                "Combustível da largada (1 a 100 L): só quando o evento fixa; "
-                "senão o carro larga com o que o 1º stint precisa. "
-                "Multiplicadores: se o treino não foi com os da prova, diga "
-                "quanto a prova multiplica o treino. O consumo vem do treino, "
-                "por pneu e mapa de combustível (marque o mapa em Sessão → "
-                "\"Pneus / stints...\"); quantas paradas fazer e em que mapa, "
-                "a conta decide.")
+        nota = ("Treine numa sala com as regras e os multiplicadores da prova: o "
+                "consumo e o desgaste que a telemetria mede já são os da prova. "
+                "Quantas paradas fazer, em que pneu e em que mapa, a conta "
+                "decide; marque só o que o regulamento obriga. Tempo médio de "
+                "cada parada (obrigatório) = tudo que ela custa contra uma volta "
+                "sem parar (entrar, trocar, abastecer, sair). Combustível da "
+                "largada (1 a 100 L): só quando o evento fixa. Pneus e mapas a "
+                "considerar: os que o regulamento permite e que você acha "
+                "viáveis — o que fica de fora não precisa de treino.")
         if tempo:
             nota += ("  Por tempo: a prova acaba na primeira passagem pela linha "
                      "depois que o tempo zera; quantas voltas cabem sai da conta.")
@@ -1740,12 +1778,6 @@ class PainelEstrategia(ttk.Frame):
         self._mostrar(self.fr_permitidos,
                       self.var_permitidos.get() == _PERMITIDOS[1])
         self._mostrar(self.fr_comb, self.var_comb_fixo.get() == _NAO_SIM[1])
-        self._mostrar(self.fr_mult, self.var_mult_iguais.get() == _SIM_NAO[1])
-        mapas = self._mapas_presentes()
-        if len(mapas) > 1 and not self.l_mapas.winfo_manager():
-            self.l_mapas.pack(anchor="w", pady=2, before=self.l_comb)
-        elif len(mapas) <= 1 and self.l_mapas.winfo_manager():
-            self.l_mapas.pack_forget()
 
     def _marcou_parada(self) -> None:
         """Marcar "Tem parada obrigatória" com 0 no campo já põe 1."""
@@ -1754,14 +1786,12 @@ class PainelEstrategia(ttk.Frame):
         self._regras_mudaram()
 
     def _valor_responde(self) -> None:
-        if not hasattr(self, "var_mult_iguais"):
+        if not hasattr(self, "var_comb_fixo"):
             return
         if _numero_ou_zero(self.var_pmin.get()) > 0:
             self.var_tem_parada.set(True)
         if self.var_comb_ini.get().strip():
             self.var_comb_fixo.set(_NAO_SIM[1])
-        if not (_e_um(self.var_mcons.get()) and _e_um(self.var_mdesg.get())):
-            self.var_mult_iguais.set(_SIM_NAO[1])
         self._regras_mudaram()
 
     def _durezas_presentes(self) -> List[str]:
@@ -1774,13 +1804,24 @@ class PainelEstrategia(ttk.Frame):
     def _mapas_presentes(self) -> List[int]:
         return sorted({est.mapa_de(self._modelos, c) for c in self._modelos})
 
+    def _durezas_consideradas(self) -> List[str]:
+        """Os pneus (por dureza) que a conta considera: todos, ou os que o
+        piloto marcou."""
+        if self.var_permitidos.get() == _PERMITIDOS[1]:
+            return self.sel_permitidos.marcadas()
+        return self._durezas_presentes()
+
+    def _mapas_considerados(self) -> List[int]:
+        return sorted(int(x.split()[-1]) for x in self.sel_mapas.marcadas())
+
     def _atualizar_opcoes_das_regras(self) -> None:
-        """As listas de pneus e de mapas seguem as opções da conta."""
+        """As listas de pneus seguem as opções da conta; nos mapas, os que o
+        treino tem entram marcados, a menos que o piloto tenha mexido."""
         durezas = self._durezas_presentes()
         self.sel_obrig.opcoes(durezas)
         self.sel_permitidos.opcoes(durezas, padrao=True)
-        self.sel_mapas.opcoes(["mapa %d" % m for m in self._mapas_presentes()],
-                              padrao=True)
+        self.sel_mapas.opcoes(_MAPAS_ROTULOS)
+        self.sel_mapas.sugerir(["mapa %d" % m for m in self._mapas_presentes()])
         self._regras_mudaram()
 
     def _resolver_dureza(self, dureza: str) -> str:
@@ -1805,8 +1846,7 @@ class PainelEstrategia(ttk.Frame):
             "voltas": self.var_voltas.get(), "paradas_min": self.var_pmin.get(),
             "parada": self.var_parada.get(),
             "variacao_parada": self.var_var_parada.get(),
-            "tanque": self.var_tanque.get(), "consumo": self.var_mcons.get(),
-            "desgaste": self.var_mdesg.get(),
+            "tanque": self.var_tanque.get(),
             "combustivel_inicial": self.var_comb_ini.get(),
             # as perguntas (0.16.0)
             "tem_parada": bool(self.var_tem_parada.get()),
@@ -1814,12 +1854,14 @@ class PainelEstrategia(ttk.Frame):
             "obrigatorios": self.sel_obrig.todas_marcadas(),
             "permitidos": ("todos" if self.var_permitidos.get() == _PERMITIDOS[0]
                            else self.sel_permitidos.todas_marcadas()),
-            "mapas_fora": sorted(n for n, v in self.sel_mapas.vars.items()
-                                 if not v.get()),
+            # os mapas considerados, e os que o piloto mexeu (0.17.0)
+            "mapas": self.sel_mapas.todas_marcadas(),
+            "mapas_tocados": sorted(self.sel_mapas.tocadas),
             "combustivel_fixo": self.var_comb_fixo.get() == _NAO_SIM[1],
-            "multiplicadores_iguais": self.var_mult_iguais.get() == _SIM_NAO[0],
-            "manuais": [{"pneu": m["pneu"].get(), "tempo": m["tempo"].get()}
-                        for m in self._manuais],
+            "manuais": [{"pneu": m["pneu"].get(), "mapa": m["mapa"].get(),
+                         "voltas": m["voltas"].get()} for m in self._manuais],
+            "autonomia": {c: v.get() for c, v in self._autonomia.items()
+                          if v.get().strip()},
             "pneus": {nome: {"vida": v["vida"].get(), "curva": v["forma"].get(),
                              "queda_volta": v["queda_volta"].get(),
                              "queda_s": v["queda_s"].get()}
@@ -1835,27 +1877,33 @@ class PainelEstrategia(ttk.Frame):
             self.var_tipo.set(_TIPOS_PROVA[1] if d["tipo"] == "tempo"
                               else _TIPOS_PROVA[0])
             self._tipo_mudou()
+        # (Os multiplicadores de consumo e desgaste saíram na 0.17.0: o
+        # piloto treina na sala com os da prova. "consumo" e "desgaste" de
+        # preferência antiga são ignorados.)
         for chave, var in (("voltas", self.var_voltas),
                            ("duracao_min", self.var_duracao),
                            ("paradas_min", self.var_pmin),
                            ("parada", self.var_parada),
                            ("variacao_parada", self.var_var_parada),
                            ("tanque", self.var_tanque),
-                           ("consumo", self.var_mcons),
-                           ("desgaste", self.var_mdesg),
                            ("combustivel_inicial", self.var_comb_ini)):
             if chave in d:
                 var.set(str(d[chave]))
-        # como os tempos extras: os pneus digitados são desta pista
+        # como os tempos extras: os stints digitados são desta pista. Antes da
+        # 0.17.0 era um tempo só ("tempo"): vira um stint de uma volta.
         self._manuais = []
         for m in d.get("manuais") or []:
             if isinstance(m, dict):
-                self._novo_manual(str(m.get("pneu", "")),
-                                  str(m.get("tempo", "")), desenhar=False)
+                self._novo_manual(str(m.get("pneu", "")), str(m.get("mapa") or "1"),
+                                  str(m.get("voltas", m.get("tempo", ""))),
+                                  desenhar=False)
         self._desenhar_manuais()
+        aut = d.get("autonomia")
+        self._autonomia = ({str(c): tk.StringVar(value=str(n)) for c, n in aut.items()}
+                           if isinstance(aut, dict) else {})
         # As perguntas (0.16.0). Preferência de antes delas: a resposta sai
-        # do que estava preenchido (paradas > 0, combustível digitado,
-        # multiplicador diferente de 1, pneu marcado obrigatório na tabela).
+        # do que estava preenchido (paradas > 0, combustível digitado, pneu
+        # marcado obrigatório na tabela).
         pmin = _numero_ou_zero(d.get("paradas_min", 0))
         self.var_tem_parada.set(bool(d.get("tem_parada", pmin > 0)))
         obrig = d.get("obrigatorios")
@@ -1871,18 +1919,22 @@ class PainelEstrategia(ttk.Frame):
         else:
             self.var_permitidos.set(_PERMITIDOS[0])
             self.sel_permitidos.marcar([], padrao_resto=True)
-        fora = set(str(x) for x in d.get("mapas_fora") or [])
-        for nome, v in self.sel_mapas.vars.items():
-            v.set(nome not in fora)
-        for nome in fora:
-            self.sel_mapas.vars.setdefault(nome, tk.BooleanVar(value=False)).set(False)
+        # Mapas a considerar (0.17.0: a lista dos marcados). Na 0.16.0 a
+        # preferência guardava os desmarcados ("mapas_fora").
+        if isinstance(d.get("mapas"), list):
+            self.sel_mapas.marcar([str(x) for x in d["mapas"]])
+            self.sel_mapas.tocadas = set(str(x) for x in
+                                         (d.get("mapas_tocados") or d["mapas"]))
+        else:
+            fora = set(str(x) for x in d.get("mapas_fora") or [])
+            for nome in fora:
+                self.sel_mapas.vars.setdefault(
+                    nome, tk.BooleanVar(value=False)).set(False)
+            self.sel_mapas.tocadas = set(fora)
+        self.sel_mapas._texto()
         self.var_comb_fixo.set(_NAO_SIM[1] if d.get(
             "combustivel_fixo", bool(str(d.get("combustivel_inicial", "")).strip()))
             else _NAO_SIM[0])
-        self.var_mult_iguais.set(_SIM_NAO[0] if d.get(
-            "multiplicadores_iguais",
-            _e_um(d.get("consumo")) and _e_um(d.get("desgaste")))
-            else _SIM_NAO[1])
         self._pneus = {}
         for nome, p in (d.get("pneus") or {}).items():
             curva = p.get("curva", _ROTULO_FORMA["auto"])
@@ -1899,6 +1951,7 @@ class PainelEstrategia(ttk.Frame):
                              str(e.get("desvio", "")),
                              modo if modo in _ROTULO_MODO else "prova")
         self._desenhar_extras()
+        self._desenhar_autonomia()
         self._regras_mudaram()
 
     def _guardar(self) -> None:
@@ -1987,18 +2040,19 @@ class PainelEstrategia(ttk.Frame):
                 for nome, v in self._pneus.items()}
 
     def _recalcular_modelos(self, treino: bool = True):
-        """Refaz os modelos e o que a área mostra. `treino=False` reaproveita
-        os do treino (só os pneus digitados mudaram)."""
+        """Refaz as opções da conta (treino gravado + voltas digitadas) e o
+        que a área mostra. (`treino` fica pela compatibilidade: as voltas
+        digitadas entram no ajuste junto com as gravadas, então o ajuste é
+        sempre refeito.)"""
         self.area.limpar()
         sessoes = self._sessoes()
-        if treino:
-            self._treinados = (est.modelos_das_sessoes(sessoes, formas=self._formas())
-                               if sessoes else {})
-        modelos = dict(self._treinados)
-        modelos.update(self._modelos_manuais())
-        # cada pneu também nos mapas de combustível em que não foi treinado,
-        # se o efeito do mapa foi medido noutro pneu (0.16.0)
-        self._modelos = est.com_mapas_derivados(modelos)
+        digitadas = self._digitadas()
+        self._treinados = (est.modelos_das_sessoes(sessoes, formas=self._formas(),
+                                                   digitadas=digitadas)
+                           if sessoes or digitadas else {})
+        # só o que foi treinado (ou digitado): o efeito de um mapa não passa
+        # de um pneu para outro (0.17.0)
+        self._modelos = dict(self._treinados)
         n = len(sessoes)
         tanque = getattr(self.sessao, "tanque_l", 0.0) if self.sessao else 0.0
         self.lbl_sessoes.configure(
@@ -2007,82 +2061,86 @@ class PainelEstrategia(ttk.Frame):
                     "  ·  tanque do carro: %g L" % round(tanque, 1)
                     if tanque > 0 else ""))
         self._desenhar_pneus()
-        if self.sessao is not None:
-            self._desenhar_diagnostico(sessoes)
-            self._desenhar_paradas_medidas(sessoes)
+        self._desenhar_autonomia()
         for a in self._avisos_manuais:
             self.area.nota("⚠ " + a)
         if self.sessao is None and not self._modelos:
             ttk.Label(self.area.corpo, foreground=MUTED,
-                      text="Abra uma sessão de treino, ou digite um pneu com o "
-                           "tempo de volta, para calcular a estratégia."
+                      text="Abra uma sessão de treino, ou digite as voltas de um "
+                           "stint, para calcular a estratégia."
                       ).pack(anchor="w", pady=20)
             return
         if not self._modelos:
             self.area.titulo("Falta rotular os pneus")
             self.area.nota(
-                "A estratégia sai dos tempos de treino de CADA pneu, e para "
-                "isso o programa precisa saber qual pneu estava em cada stint. "
-                "Vá na aba Sessão, botão \"Pneus / stints...\", e rotule os "
-                "stints. Treinou o outro pneu em outra sessão? Inclua-a em "
-                "\"Sessões de treino...\". Pneu sem treino: digite-o com o "
-                "tempo de volta em \"Pneus digitados\".")
+                "A estratégia sai dos tempos de treino de CADA pneu em CADA mapa "
+                "de combustível, e o pacote do jogo não diz nenhum dos dois: "
+                "rotule o pneu e o mapa de cada stint (botão \"Rotular pneus e "
+                "mapas...\", ou aba Sessão → \"Pneus / stints...\"). Treinou "
+                "outro pneu em outra sessão? Inclua-a em \"Sessões de "
+                "treino...\". Stint sem gravação: digite as voltas.")
+            self._botao_rotular()
+            # o tempo de parada medido ajuda a preencher o campo obrigatório,
+            # mesmo antes de rotular
+            if self.sessao is not None:
+                self._desenhar_paradas_medidas(sessoes)
             return
+        self._desenhar_cobertura(sessoes)
+        if self.sessao is not None:
+            self._desenhar_paradas_medidas(sessoes)
         self._desenhar_modelos()
 
+    def _botao_rotular(self) -> None:
+        if self._abrir_stints is not None and self.sessao is not None:
+            ttk.Button(self.area.corpo, text="Rotular pneus e mapas...",
+                       command=self._abrir_stints).pack(anchor="w", pady=(2, 6))
+
     # ------------------------------------------------------------------
-    # pneus digitados (sem treino)
+    # stints digitados (sem gravação) e o tanque sem consumo medido
     # ------------------------------------------------------------------
-    def _modelos_manuais(self, estrito: bool = False) -> Dict[str, Dict[str, Any]]:
-        """Os pneus digitados, como modelos da estratégia.
+    def _digitadas(self, estrito: bool = False) -> List[Dict[str, Any]]:
+        """Os stints digitados, prontos para `modelos_das_sessoes`.
 
         `estrito` (no cálculo): campo inválido vira ValueError, que diz qual.
         Sem ele (enquanto o piloto digita), a linha fica de fora e o motivo
-        vai para `_avisos_manuais`. O consumo é o do treino dos outros pneus
-        no mapa 1 (o carro é o mesmo; o tempo digitado conta como o do mapa
-        1) — não se digita mais: ele depende da tocada e do mapa (0.16.0).
-        Oscilação volta a volta = a média do treino, ou nenhuma sem treino.
-        """
+        vai para `_avisos_manuais`."""
         self._avisos_manuais = []
-        treinados = self._treinados
-        sigmas = [m["sigma"] for m in treinados.values() if m.get("sigma", 0.0) > 0]
-        consumos = [m["consumo_l_volta"] for m in treinados.values()
-                    if m.get("consumo_l_volta", 0.0) > 0
-                    and int(m.get("mapa") or 1) == 1] or [
-            m["consumo_l_volta"] for m in treinados.values()
-            if m.get("consumo_l_volta", 0.0) > 0]
-        sigma = sum(sigmas) / len(sigmas) if sigmas else 0.0
-        consumo_treino = sum(consumos) / len(consumos) if consumos else 0.0
-        com_treino = {est.composto_de(treinados, c) for c in treinados}
-        saida: Dict[str, Dict[str, Any]] = {}
+        saida: List[Dict[str, Any]] = []
         for linha in self._manuais:
             nome = " ".join(linha["pneu"].get().split())
-            texto = linha["tempo"].get().strip()
+            texto = linha["voltas"].get().strip()
             if not nome and not texto:
                 continue                                   # linha em branco
             try:
                 if not nome:
-                    raise ValueError("Pneu digitado: escolha o pneu do tempo %s"
-                                     % texto)
-                if nome in com_treino:
-                    raise ValueError(
-                        "%s: já tem voltas de treino nas sessões escolhidas — o "
-                        "tempo digitado é para pneu sem treino (para usá-lo, "
-                        "tire a sessão em \"Sessões de treino...\")" % nome)
-                if nome in saida:
-                    raise ValueError("%s: digitado duas vezes" % nome)
-                tempo = _tempo_de_volta(texto, "Tempo de volta de " + nome)
+                    raise ValueError("Voltas digitadas: escolha o pneu das voltas "
+                                     "\"%s\"" % texto[:30])
+                mapa = _numero(linha["mapa"].get() or "1", "Mapa de " + nome,
+                               inteiro=True)
+                if not 1 <= mapa <= 6:
+                    raise ValueError("Mapa de %s: de 1 a 6" % nome)
+                tempos = [_tempo_de_volta(t, "Voltas digitadas de " + nome)
+                          for t in _separar_voltas(texto)]
+                if not tempos:
+                    raise ValueError("Voltas digitadas de %s: digite o tempo de "
+                                     "cada volta" % nome)
             except ValueError as exc:
                 if estrito:
                     raise
                 self._avisos_manuais.append(str(exc))
                 continue
-            saida[nome] = est.modelo_manual(nome, tempo, consumo_treino, sigma)
+            if len(tempos) < est.VOLTAS_MINIMAS:
+                self._avisos_manuais.append(
+                    "%s: %d volta(s) digitada(s) — com menos de %d a conta só as "
+                    "usa somadas a um treino gravado do mesmo pneu e mapa"
+                    % (est.chave_opcao(nome, int(mapa)), len(tempos),
+                       est.VOLTAS_MINIMAS))
+            saida.append({"pneu": nome, "mapa": int(mapa), "tempos": tempos})
         return saida
 
-    def _assinatura_manuais(self) -> Tuple[Tuple[str, str], ...]:
-        return tuple((m["pneu"].get().strip(), m["tempo"].get().strip())
-                     for m in self._manuais)
+    def _assinatura_manuais(self) -> Tuple[Tuple[str, str, str], ...]:
+        return tuple((m["pneu"].get().strip(), m["mapa"].get().strip(),
+                      m["voltas"].get().strip()) for m in self._manuais)
 
     def _manuais_editados(self) -> None:
         """Depois de digitar: refaz a conta só se mudou o que entra nela."""
@@ -2090,12 +2148,13 @@ class PainelEstrategia(ttk.Frame):
         if assinatura != getattr(self, "_ultima_assinatura", None):
             self._ultima_assinatura = assinatura
             self._ultimo = None
-            self._recalcular_modelos(treino=False)
+            self._recalcular_modelos()
 
-    def _novo_manual(self, pneu: str = "", tempo: str = "",
+    def _novo_manual(self, pneu: str = "", mapa: str = "1", voltas: str = "",
                      desenhar: bool = True) -> None:
         self._manuais.append({"pneu": tk.StringVar(value=pneu),
-                              "tempo": tk.StringVar(value=tempo)})
+                              "mapa": tk.StringVar(value=mapa or "1"),
+                              "voltas": tk.StringVar(value=voltas)})
         if desenhar:
             self._desenhar_manuais()
 
@@ -2110,14 +2169,15 @@ class PainelEstrategia(ttk.Frame):
         if not self._manuais:
             ttk.Label(self.fr_manuais, foreground=MUTED, wraplength=560,
                       justify="left",
-                      text="Para pneu sem treino: o pneu e o tempo de volta que "
-                           "você espera dele no mapa de combustível 1 "
-                           "(1:38.500). O consumo é o do treino dos outros "
-                           "pneus. Ele entra constante; a vida e a queda vão "
-                           "na tabela de pneus ao lado."
+                      text="Stint que você não gravou: o pneu, o mapa de "
+                           "combustível e o tempo de cada volta, na ordem, "
+                           "separados por espaço (1:26.512 1:26.734 1:27.001...). "
+                           "Pelo menos %d voltas. Mesmo pneu e mapa de um treino "
+                           "gravado: as voltas somam a ele. Quanto o tanque dura "
+                           "vai no quadro de baixo." % est.VOLTAS_MINIMAS
                       ).grid(row=0, column=0, padx=8, pady=6)
             return
-        for j, c in enumerate(("Pneu", "Tempo de volta")):
+        for j, c in enumerate(("Pneu", "Mapa", "Tempo de cada volta, na ordem")):
             ttk.Label(self.fr_manuais, text=c, foreground=MUTED).grid(
                 row=0, column=j, sticky="w", padx=(8, 4))
         editado = lambda _e=None: self.after_idle(self._manuais_editados)  # noqa: E731
@@ -2126,27 +2186,92 @@ class PainelEstrategia(ttk.Frame):
                               values=PNEUS, width=16)
             cb.grid(row=i, column=0, sticky="w", padx=(8, 4), pady=1)
             cb.bind("<<ComboboxSelected>>", editado)
-            t = ttk.Entry(self.fr_manuais, textvariable=m["tempo"], width=10)
-            t.grid(row=i, column=1, sticky="w", padx=4)
+            cm = ttk.Combobox(self.fr_manuais, textvariable=m["mapa"], width=3,
+                              values=[str(k) for k in range(1, 7)], state="readonly")
+            cm.grid(row=i, column=1, sticky="w", padx=4)
+            cm.bind("<<ComboboxSelected>>", editado)
+            t = ttk.Entry(self.fr_manuais, textvariable=m["voltas"], width=42)
+            t.grid(row=i, column=2, sticky="w", padx=4)
             for w in (cb, t):
                 w.bind("<FocusOut>", editado)
                 w.bind("<Return>", editado)
             ttk.Button(self.fr_manuais, text="✕", width=3,
                        command=lambda k=i - 1: self._remover_manual(k)).grid(
-                row=i, column=2, padx=(2, 6))
+                row=i, column=3, padx=(2, 6))
+
+    def _autonomias(self, estrito: bool = False) -> Dict[str, int]:
+        """As voltas por tanque informadas (opções sem consumo medido)."""
+        saida: Dict[str, int] = {}
+        for c, v in self._autonomia.items():
+            texto = v.get().strip()
+            if not texto or c not in self._modelos:
+                continue
+            try:
+                n = _numero(texto, "O tanque de %s dura (voltas)" % c, inteiro=True)
+                if n < 1:
+                    raise ValueError("O tanque de %s dura (voltas): pelo menos 1"
+                                     % c)
+            except ValueError:
+                if estrito:
+                    raise
+                continue
+            saida[c] = int(n)
+        return saida
+
+    def _desenhar_autonomia(self) -> None:
+        """Quanto o tanque dura, nas opções sem consumo medido: treino com o
+        consumo desligado na sala, ou só voltas digitadas (0.17.0)."""
+        for w in self.fr_autonomia.winfo_children():
+            w.destroy()
+        sem = sorted(c for c, m in self._modelos.items()
+                     if m.get("consumo_l_volta", 0.0) <= 0)
+        if not sem:
+            ttk.Label(self.fr_autonomia, foreground=MUTED, wraplength=560,
+                      justify="left",
+                      text="Aqui aparecem os pneus sem consumo medido (treino com "
+                           "o consumo desligado, ou só voltas digitadas): para "
+                           "eles, você diz quantas voltas o tanque dura."
+                      ).grid(row=0, column=0, padx=8, pady=6)
+            return
+        for j, c in enumerate(("Pneu · mapa", "Por quê", "O tanque dura (voltas)")):
+            ttk.Label(self.fr_autonomia, text=c, foreground=MUTED).grid(
+                row=0, column=j, sticky="w", padx=(8, 4))
+        for i, c in enumerate(sem, start=1):
+            m = self._modelos[c]
+            ttk.Label(self.fr_autonomia, text=c).grid(row=i, column=0, sticky="w",
+                                                     padx=(8, 4))
+            ttk.Label(self.fr_autonomia, foreground=MUTED,
+                      text="consumo desligado no treino"
+                      if m.get("consumo") == "desligado" else "voltas digitadas"
+                      ).grid(row=i, column=1, sticky="w", padx=4)
+            var = self._autonomia.setdefault(c, tk.StringVar(value=""))
+            ttk.Entry(self.fr_autonomia, textvariable=var, width=5).grid(
+                row=i, column=2, sticky="w", padx=4, pady=1)
+        ttk.Label(self.fr_autonomia, foreground=MUTED, wraplength=560,
+                  justify="left",
+                  text="Vazio = o tanque dura a prova toda (sem parar para "
+                       "reabastecer). Para a conta medir sozinha, treine com o "
+                       "consumo ligado."
+                  ).grid(row=len(sem) + 1, column=0, columnspan=3, sticky="w",
+                         padx=8, pady=(2, 4))
 
     def _preparar_modelos(self) -> None:
-        """Antes de calcular: os pneus digitados como estão agora, com erro
+        """Antes de calcular: as voltas digitadas como estão agora, com erro
         se um campo não serve (o que se digitou e não saiu do campo também
         entra)."""
-        modelos = dict(self._treinados)
-        modelos.update(self._modelos_manuais(estrito=True))
-        modelos = est.com_mapas_derivados(modelos)
+        digitadas = self._digitadas(estrito=True)
+        sessoes = self._sessoes()
+        modelos = (est.modelos_das_sessoes(sessoes, formas=self._formas(),
+                                           digitadas=digitadas)
+                   if sessoes or digitadas else {})
         mudou = set(modelos) != set(self._modelos)
-        self._modelos = modelos
+        self._treinados = modelos
+        self._modelos = dict(modelos)
         self._ultima_assinatura = self._assinatura_manuais()
+        self._autonomias(estrito=True)
         if mudou:
             self._desenhar_pneus()
+            self._desenhar_autonomia()
 
     def _pneus_presentes(self) -> List[str]:
         """Os pneus (sem o mapa) das opções da conta: a tabela de pneus e as
@@ -2200,11 +2325,15 @@ class PainelEstrategia(ttk.Frame):
                 row=i, column=4, sticky="w", padx=4, pady=1)
         ttk.Label(self.fr_pneus, foreground=MUTED, wraplength=560,
                   justify="left",
-                  text="Vida vazia = só o tanque limita. Curva \"pelos dados\" "
-                       "deixa o programa escolher; \"constante\" é para quando "
-                       "você sabe que o ritmo se mantém. A queda soma por cima "
-                       "do treino, acumulando (0,3 → +0,3, +0,6, +0,9 s...): "
-                       "use quando o treino não chegou até o pneu cair."
+                  text="Vida: até quantas voltas o pneu aguenta, se você sabe "
+                       "(opcional; vazio = a curva do treino decide se vale "
+                       "trocar, com o tempo de parada e o tanque). Informar a "
+                       "vida também diminui o treino que a conta exige. Curva "
+                       "\"pelos dados\" deixa o programa escolher; \"constante\" "
+                       "é para quando você sabe que o ritmo se mantém. A queda "
+                       "soma por cima do treino, acumulando (0,3 → +0,3, +0,6, "
+                       "+0,9 s...): use quando o treino não chegou até o pneu "
+                       "cair."
                   ).grid(row=len(nomes) + 1, column=0, columnspan=5,
                          sticky="w", padx=8, pady=(2, 4))
         self._atualizar_opcoes_das_regras()
@@ -2302,35 +2431,39 @@ class PainelEstrategia(ttk.Frame):
                 raise ValueError("Pneu obrigatório: marque quais pneus (ou "
                                  "desmarque \"Tem pneu obrigatório\")")
             obrig = sorted(self._resolver_dureza(x) for x in marcadas)
+        # pneus e mapas a considerar (0.17.0): a regra e o que o piloto acha
+        # viável
         disponiveis = sorted(self._modelos)
         if self.var_permitidos.get() == _PERMITIDOS[1]:
             ok = set(self.sel_permitidos.marcadas())
             if not ok:
-                raise ValueError("Pneus permitidos: marque quais (ou escolha "
+                raise ValueError("Pneus a considerar: marque quais (ou escolha "
                                  "\"Todos\")")
             disponiveis = [c for c in disponiveis
                            if est.dureza(est.composto_de(self._modelos, c)) in ok]
-        if len(self._mapas_presentes()) > 1:
-            mapas_ok = {int(x.split()[-1]) for x in self.sel_mapas.marcadas()}
-            if not mapas_ok:
-                raise ValueError("Mapas de combustível: marque ao menos um")
-            disponiveis = [c for c in disponiveis
-                           if est.mapa_de(self._modelos, c) in mapas_ok]
+        mapas_ok = set(self._mapas_considerados())
+        if self._modelos and not mapas_ok:
+            raise ValueError("Mapas de combustível a considerar: marque ao menos "
+                             "um")
+        disponiveis = [c for c in disponiveis
+                       if est.mapa_de(self._modelos, c) in mapas_ok]
         if self._modelos and not disponiveis:
-            raise ValueError("Pneus permitidos: nenhum pneu do treino (ou "
-                             "digitado) está entre os permitidos")
-        mult_cons = mult_desg = 1.0
-        if self.var_mult_iguais.get() == _SIM_NAO[1]:
-            mult_cons = _numero(self.var_mcons.get(), "Consumo ×") or 1.0
-            mult_desg = _numero(self.var_mdesg.get(), "Desgaste ×") or 1.0
+            raise ValueError("Pneus e mapas a considerar: nenhum pneu do treino "
+                             "(ou digitado) está entre eles")
         tanque = _numero(self.var_tanque.get(), "Tanque") or 100.0
-        # Parada de graça não existe, e com ela a conta sobe até 30 paradas
-        # e leva mais de um minuto (revisão de 09/11/2026).
-        perda_pit = _numero(self.var_parada.get(), "Tempo de cada parada")
+        # Obrigatório (0.17.0). Parada de graça não existe, e com ela a conta
+        # sobe até 30 paradas e leva mais de um minuto (revisão de 09/11/2026).
+        if not self.var_parada.get().strip():
+            raise ValueError("Tempo médio de cada parada (s): é obrigatório — "
+                             "quanto cada parada custa contra uma volta sem parar "
+                             "(entrar, trocar, abastecer, sair). Se as sessões "
+                             "têm parada, o quadro \"Tempo de parada medido\" tem "
+                             "um botão que preenche")
+        perda_pit = _numero(self.var_parada.get(), "Tempo médio de cada parada")
         if perda_pit <= 0:
-            raise ValueError("Tempo de cada parada (s): precisa ser maior que "
-                             "zero — é tudo que a parada custa contra uma volta "
-                             "sem parar (entrar, trocar, abastecer, sair)")
+            raise ValueError("Tempo médio de cada parada (s): precisa ser maior "
+                             "que zero — é tudo que a parada custa contra uma "
+                             "volta sem parar (entrar, trocar, abastecer, sair)")
         # "Não" = larga com o que o 1º stint precisa (como antes da 0.14.0)
         inicial = None
         if self.var_comb_fixo.get() == _NAO_SIM[1]:
@@ -2355,7 +2488,7 @@ class PainelEstrategia(ttk.Frame):
             variacao_pit_s=abs(_numero(self.var_var_parada.get(),
                                        "Variação da parada")),
             tanque_l=tanque, combustivel_inicial_l=inicial,
-            mult_consumo=mult_cons, mult_desgaste=mult_desg,
+            autonomia_voltas=self._autonomias(estrito=True),
             vida_pneu=vida, queda_pneu=queda, extras=extras)
 
     # ------------------------------------------------------------------
@@ -2391,42 +2524,122 @@ class PainelEstrategia(ttk.Frame):
                               ", sessão de %s" % data.strftime("%d/%m %H:%M")
                               if data else ""))
         texto = ("%.1f" % sugestao).replace(".", ",")
-        ttk.Button(self.area.corpo, text="Usar %s s em \"Tempo de cada parada\"" % texto,
+        ttk.Button(self.area.corpo,
+                   text="Usar %s s em \"Tempo médio de cada parada\"" % texto,
                    command=lambda: self.var_parada.set(texto)).pack(
             anchor="w", pady=(2, 6))
 
-    def _desenhar_diagnostico(self, sessoes):
-        """O que o treino já cobre e o que falta rodar.
+    def _corrida_para_cobertura(self) -> Optional[est.Corrida]:
+        """A prova como está nos campos, só para saber o stint mais longo que
+        ela pode pedir de cada opção — sem exigir os campos obrigatórios. None
+        = a prova ainda não está informada."""
+        try:
+            if self._por_tempo():
+                minutos = _numero(self.var_duracao.get(), "Duração")
+                if minutos <= 0:
+                    return None
+                voltas, duracao = 0, minutos * 60.0
+            else:
+                voltas = int(_numero(self.var_voltas.get(), "Voltas", inteiro=True))
+                if voltas < 1:
+                    return None
+                duracao = 0.0
+        except ValueError:
+            return None
+        vida = {}
+        for nome, v in self._pneus.items():
+            n = _numero_ou_zero(v["vida"].get())
+            if n >= 1:
+                vida[nome] = int(n)
+        return est.Corrida(voltas, duracao_s=duracao,
+                           tanque_l=_numero_ou_zero(self.var_tanque.get()) or 100.0,
+                           vida_pneu=vida, autonomia_voltas=self._autonomias(),
+                           compostos_disponiveis=sorted(self._modelos))
 
-        Fica no topo de propósito: é a informação útil ENQUANTO você ainda
-        está na pista e dá para completar o treino.
-        """
-        dg = est.diagnostico_treino(sessoes)
-        if not dg["compostos"] and not dg["stints_sem_rotulo"]:
-            return
-        self.area.titulo("Cobertura do treino")
-        if dg["total"]:
-            cor = tc.SERIE[2] if dg["prontos"] == dg["total"] else tc.SERIE[3]
+    def _texto_autonomia(self, chave: str, m: Dict[str, Any]) -> str:
+        consumo = m.get("consumo_l_volta", 0.0)
+        if consumo > 0:
+            tanque = _numero_ou_zero(self.var_tanque.get()) or 100.0
+            return "%d voltas" % max(1, int(tanque / consumo))
+        n = self._autonomias().get(chave)
+        return "%d voltas (informado)" % n if n else "a prova toda?"
+
+    def _desenhar_cobertura(self, sessoes: Optional[List[Session]] = None) -> None:
+        """O que o treino cobre, por pneu e mapa CONSIDERADOS (0.17.0).
+
+        Uma linha por pneu × mapa: as voltas, o consumo (medido, desligado ou
+        não medido), quanto o tanque dura, o stint mais longo que a prova pode
+        pedir, a confiança (`est.confianca`) e o que falta treinar. Pneu
+        considerado sem treino aparece como "sem treino": é o piloto que diz
+        o que não vale treinar, tirando-o dos considerados. Fica no topo:
+        é a informação útil ENQUANTO dá para completar o treino."""
+        durezas = self._durezas_consideradas()
+        mapas = self._mapas_considerados() or self._mapas_presentes() or [1]
+        corrida = self._corrida_para_cobertura()
+        presentes = self._pneus_presentes()
+        linhas: List[List[str]] = []
+        prontas = total = 0
+        for d in durezas:
+            for comp in [c for c in presentes if est.dureza(c) == d] or [d]:
+                for mp in mapas:
+                    total += 1
+                    chave = est.chave_opcao(comp, mp)
+                    m = self._modelos.get(chave)
+                    if m is None:
+                        linhas.append([comp, str(mp), "—", "—", "—", "—",
+                                       "sem treino",
+                                       "treine este pneu neste mapa, digite as "
+                                       "voltas, ou tire-o dos considerados"])
+                        continue
+                    if corrida is not None:
+                        conf = est.confianca(
+                            m, est.stint_maximo(corrida, self._modelos, chave))
+                        nivel, falta = conf["nivel"], conf["falta"] or "—"
+                        stint_txt = "%d voltas" % conf["stint_max"]
+                        if nivel != "insuficiente":
+                            prontas += 1
+                    else:
+                        nivel, falta, stint_txt = "?", "informe a prova", "?"
+                    voltas_txt = str(m.get("n_voltas", 0))
+                    if m.get("voltas_digitadas"):
+                        voltas_txt += " (%d digitadas)" % m["voltas_digitadas"]
+                    mapa_txt = str(mp) + (" (não marcado)" if mp == 1 and
+                                          m.get("stints_sem_mapa") else "")
+                    linhas.append([comp, mapa_txt, voltas_txt, _texto_consumo(m),
+                                   self._texto_autonomia(chave, m), stint_txt,
+                                   nivel, falta])
+        self.area.titulo("O que o treino cobre (pneus e mapas considerados)")
+        if total:
+            cor = tc.SERIE[2] if prontas == total else tc.SERIE[3]
             tk.Label(self.area.corpo, bg=BG, fg=cor,
-                     text="%d de %d pneu(s) com treino suficiente para calcular"
-                          % (dg["prontos"], dg["total"]),
+                     text="%d de %d combinação(ões) pneu + mapa com o treino "
+                          "mínimo para esta prova" % (prontas, total),
                      font=tema.f(10, "bold")).pack(anchor="w", pady=(2, 4))
-        if dg["stints_sem_rotulo"]:
-            self.area.nota("%d stint(s) sem pneu rotulado — eles ficam de fora "
-                           "do cálculo. Rotule em Sessão → \"Pneus / "
-                           "stints...\"." % dg["stints_sem_rotulo"])
-        ln = []
-        for c in dg["compostos"]:
-            ln.append([c["composto"],
-                       "sim" if c["pronto"] else "não",
-                       str(c["n_stints"]),
-                       str(c["n_voltas"]),
-                       "%.0f – %.0f L" % (c["carga_min"], c["carga_max"]),
-                       "; ".join(c["pendencias"]) or "—",
-                       "; ".join(c.get("sugestoes", [])) or "—"])
-        self.area.tabela(("Pneu", "Dá p/ calcular", "Stints", "Voltas",
-                          "Tanque no início", "Falta", "Melhoraria a conta"), ln,
-                         (130, 95, 55, 55, 115, 200, 420), altura=6)
+        self.area.tabela(("Pneu", "Mapa", "Voltas", "Consumo", "Tanque dura",
+                          "Stint mais longo da prova", "Confiança", "O que falta"),
+                         linhas, (125, 105, 105, 140, 125, 150, 85, 420),
+                         altura=min(10, max(3, len(linhas))))
+        fora = sorted(c for c in self._modelos
+                      if est.dureza(est.composto_de(self._modelos, c)) not in durezas
+                      or est.mapa_de(self._modelos, c) not in mapas)
+        if fora:
+            self.area.nota("Treinados, mas fora dos pneus e mapas considerados "
+                           "(a conta não usa): %s." % ", ".join(fora))
+        self.area.nota(
+            "Mínimo para a conta usar um pneu num mapa: %d voltas limpas e um "
+            "stint de pelo menos 1/3 do stint mais longo que a prova pode pedir "
+            "dele (a conta não extrapola a curva mais que 3× o que viu). "
+            "Confiança alta: %d voltas e 2/3. O stint mais longo é a prova, "
+            "limitado pela vida que você informar e pelo tanque. Abaixo do "
+            "mínimo o pneu fica fora da conta. Mapa \"(não marcado)\": stint "
+            "sem o mapa marcado, considerado o 1 (o padrão do jogo)."
+            % (est.VOLTAS_MINIMAS, est.VOLTAS_BOAS))
+        sem_rotulo = (est.diagnostico_treino(sessoes)["stints_sem_rotulo"]
+                      if sessoes else 0)
+        if sem_rotulo:
+            self.area.nota("%d stint(s) sem pneu rotulado — ficam de fora. "
+                           "Rotule o pneu e o mapa de cada um." % sem_rotulo)
+            self._botao_rotular()
 
     def _desenhar_modelos(self):
         digitados = any(m.get("manual") for m in self._modelos.values())
@@ -2435,18 +2648,6 @@ class PainelEstrategia(ttk.Frame):
                          if self._treinados else "Os pneus digitados")
         ln = []
         for nome, m in sorted(self._modelos.items()):
-            if m.get("derivado"):
-                d = m["derivado"]
-                ln.append([nome, "estimado", "—",
-                           an.ms_para_str(m["media_s"] * 1000),
-                           tc.num(m.get("sigma", 0.0), 3) + " s",
-                           "a do mapa %d" % d["mapa_de"],
-                           "%+.3f s" % est.degradacao_por_volta(m),
-                           "%+.2f s/volta" % d["dt_s"],
-                           (tc.num(m["consumo_l_volta"], 2) + " L")
-                           if m.get("consumo_l_volta", 0.0) > 0 else "?",
-                           "—"])
-                continue
             if m.get("manual"):
                 ln.append([nome, "digitado", "—",
                            an.ms_para_str(m["media_s"] * 1000),
@@ -2463,7 +2664,10 @@ class PainelEstrategia(ttk.Frame):
                 forma += " (pedida: %s, sem dados)" % _ROTULO_FORMA.get(
                     m["forma_pedida"], m["forma_pedida"])
             ln.append([nome,
-                       "%d em %d stint(s)" % (m["n_voltas"], m.get("n_stints", 1)),
+                       "%d em %d stint(s)%s" % (
+                           m["n_voltas"], m.get("n_stints", 1),
+                           ", %d digitadas" % m["voltas_digitadas"]
+                           if m.get("voltas_digitadas") else ""),
                        str(m.get("n_sessoes", 1)),
                        an.ms_para_str(m["media_s"] * 1000),
                        tc.num(m.get("sigma", 0.0), 3) + " s",
@@ -2471,7 +2675,7 @@ class PainelEstrategia(ttk.Frame):
                        "%+.3f s" % est.degradacao_por_volta(m),
                        ("%+.4f s/L" % est.ganho_por_litro(m)) if sep
                        else "junto com o pneu",
-                       tc.num(m.get("consumo_l_volta", 0.0), 2) + " L",
+                       _texto_consumo(m),
                        "%.0f" % (m.get("idade_max_treinada", 0) + 1)])
         self.area.tabela(("Pneu", "Voltas", "Sessões", "Média", "Desvio padrão",
                           "Curva", "Pneu (s/volta)", "Combustível", "Consumo",
@@ -2482,18 +2686,6 @@ class PainelEstrategia(ttk.Frame):
             "sorteia em cada volta da prova. Curva \"pelos dados\" é escolhida "
             "pelo critério AICc, que desconta o preço de cada parâmetro — R² "
             "sozinho sempre elegeria a mais complexa.")
-        efeitos = est.efeitos_dos_mapas(self._modelos)
-        if efeitos:
-            self.area.nota(
-                "Mapas de combustível: " + "; ".join(
-                    "do mapa %d para o %d, %+.2f s por volta%s (medido em %s)"
-                    % (a, b, e["dt_s"],
-                       (" e consumo ×%.2f" % e["consumo_x"]) if e["consumo_x"]
-                       else "", " e ".join(e["pneus"]))
-                    for (a, b), e in sorted(efeitos.items()))
-                + ". \"Estimado\" é um pneu num mapa em que ele não foi "
-                  "treinado: o treino dele noutro mapa mais essa diferença. "
-                  "Na coluna Combustível dele, quanto o mapa muda a volta.")
         if self._ultimo is None:
             # depois do cálculo essas frases já saem junto do resultado
             for frase in est.descrever_atipicas(self._modelos):
@@ -2529,8 +2721,8 @@ class PainelEstrategia(ttk.Frame):
             self.lbl.configure(text=str(exc), foreground=tema.ERRO)
             return
         if not self._modelos:
-            self.lbl.configure(text="rotule os pneus dos stints ou digite um pneu "
-                                    "com o tempo de volta", foreground=tema.ERRO)
+            self.lbl.configure(text="rotule o pneu e o mapa dos stints, ou digite "
+                                    "as voltas de um stint", foreground=tema.ERRO)
             return
         try:
             corrida = self.montar_corrida()
@@ -2548,7 +2740,8 @@ class PainelEstrategia(ttk.Frame):
         def trabalho():
             try:
                 res = est.avaliar(corrida, modelos, finalistas=8, n_mc=3000,
-                                  aviso=self._aviso_do_calculo)
+                                  aviso=self._aviso_do_calculo,
+                                  exigir_confianca=True)
             except est.Cancelado:
                 res = {"cancelado": True}
             except Exception as exc:          # vai para o log pelo hook do Tk
@@ -2580,7 +2773,8 @@ class PainelEstrategia(ttk.Frame):
         self._preparar_modelos()
         corrida = self.montar_corrida()
         self._guardar()
-        res = est.avaliar(corrida, self._modelos, finalistas=8, n_mc=3000)
+        res = est.avaliar(corrida, self._modelos, finalistas=8, n_mc=3000,
+                          exigir_confianca=True)
         self._mostrar_resultado(res, corrida)
         return res
 
@@ -2598,6 +2792,7 @@ class PainelEstrategia(ttk.Frame):
         if "erro" in res:
             self.area.titulo("Não deu para calcular")
             self.area.nota(res["erro"])
+            self._desenhar_cobertura(self._sessoes())
             self._desenhar_modelos()
             return
         if res.get("por_tempo"):
@@ -2669,6 +2864,7 @@ class PainelEstrategia(ttk.Frame):
                  [e["delta_s"] for e in res["finalistas"]],
                  [tc.SERIE[2] if e["delta_s"] <= 0 else tc.SERIE[1]
                   for e in res["finalistas"]])
+        self._desenhar_cobertura(self._sessoes())
         self._desenhar_modelos()
 
     @staticmethod
@@ -2757,4 +2953,5 @@ class PainelEstrategia(ttk.Frame):
                  [e["delta_s"] for e in res["finalistas"]],
                  [tc.SERIE[2] if e["delta_s"] <= 0 else tc.SERIE[1]
                   for e in res["finalistas"]])
+        self._desenhar_cobertura(self._sessoes())
         self._desenhar_modelos()

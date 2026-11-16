@@ -52,6 +52,7 @@ class PainelDaEstrategia(unittest.TestCase):
                                             arquivos.__getitem__)
         self.p.pack()
         self.p.mostrar(self.macio)
+        self.p.var_parada.set("30")         # obrigatório desde a 0.17.0
 
     def tearDown(self):
         self.p.destroy()
@@ -114,7 +115,7 @@ class PainelDaEstrategia(unittest.TestCase):
         self.p.var_parada.set("trinta")
         with self.assertRaises(ValueError) as ctx:
             self.p.montar_corrida()
-        self.assertIn("Tempo de cada parada", str(ctx.exception))
+        self.assertIn("Tempo médio de cada parada", str(ctx.exception))
         self.p.var_parada.set("30")
         self.p.var_voltas.set("27,5")
         with self.assertRaises(ValueError):
@@ -138,6 +139,7 @@ class PainelDaEstrategia(unittest.TestCase):
             ler_preferencias=memoria.get,
             gravar_preferencias=memoria.__setitem__)
         p.pack()
+        p.var_parada.set("30")              # obrigatório desde a 0.17.0
         return p
 
     def test_valores_digitados_voltam_na_mesma_pista(self):
@@ -333,7 +335,9 @@ class PainelDaEstrategia(unittest.TestCase):
         p.var_pmin.set("0")
         p.var_parada.set("8")
         p.var_var_parada.set("0")
-        p._pneus[MACIO]["vida"].set("")
+        # 0.17.0: com 5 voltas de treino, a conta só usa o macio em stints de
+        # até 15 voltas (3×); a vida de 9 deixa isso dito
+        p._pneus[MACIO]["vida"].set("9")
         p._pneus[MACIO]["queda_volta"].set("2")
         p._pneus[MACIO]["queda_s"].set("1")
         res = p.calcular_agora()
@@ -373,31 +377,36 @@ class PainelDaEstrategia(unittest.TestCase):
             with self.assertRaises(ValueError):
                 t(ruim, "Tempo de volta de X")
 
-    def _digitar(self, p, pneu, tempo):
-        p._novo_manual(pneu, tempo)
+    # ---- voltas digitadas, volta a volta (0.17.0) -------------------------
+    def _digitar(self, p, pneu, tempos, mapa="1"):
+        p._novo_manual(pneu, mapa, tempos)
         p._manuais_editados()
 
-    def test_pneu_digitado_entra_na_tabela_e_na_corrida(self):
+    def test_stint_digitado_entra_na_tabela_e_na_corrida(self):
         p = self.p
-        self._digitar(p, MEDIO, "1:28.528")
-        self.assertTrue(p._modelos[MEDIO]["manual"])
-        self.assertAlmostEqual(p._modelos[MEDIO]["media_s"], 88.528)
-        # o consumo não se digita mais (0.16.0): é o do treino do macio
-        self.assertAlmostEqual(p._modelos[MEDIO]["consumo_l_volta"],
-                               p._modelos[MACIO]["consumo_l_volta"])
-        self.assertIn(MEDIO, p._pneus)                 # vida, queda, obrigatório
-        # a oscilação volta a volta vem do treino do macio
-        self.assertAlmostEqual(p._modelos[MEDIO]["sigma"], p._modelos[MACIO]["sigma"])
+        self._digitar(p, MEDIO, " ".join(["1:28.528"] * 6))
+        m = p._modelos[MEDIO]
+        self.assertAlmostEqual(m["media_s"], 88.528)
+        self.assertEqual((m["voltas_digitadas"], m["consumo"]), (6, "sem dado"))
+        self.assertIn(MEDIO, p._pneus)                 # vida, queda, curva
         p.var_tem_obrig.set(True)
         p.sel_obrig.marcar(["Médio"])
         c = p.montar_corrida()
         self.assertEqual(c.compostos_disponiveis, sorted([MACIO, MEDIO]))
         self.assertEqual(c.compostos_obrigatorios, [MEDIO])
 
-    def test_consumo_vazio_usa_o_do_treino(self):
-        self._digitar(self.p, MEDIO, "1:28.5")
-        self.assertAlmostEqual(self.p._modelos[MEDIO]["consumo_l_volta"],
-                               self.p._modelos[MACIO]["consumo_l_volta"])
+    def test_digitadas_sem_consumo_pedem_o_tanque(self):
+        p = self.p
+        self._digitar(p, MEDIO, "1:28.5 1:28.6 1:28.5 1:28.7 1:28.6 1:28.8", mapa="2")
+        chave = MEDIO + " · mapa 2"
+        self.assertIn(chave, p._autonomia)             # o campo apareceu
+        self.assertEqual(p.montar_corrida().autonomia_voltas, {})
+        p._autonomia[chave].set("14")
+        self.assertEqual(p.montar_corrida().autonomia_voltas, {chave: 14})
+        p._autonomia[chave].set("muitas")
+        with self.assertRaises(ValueError) as ctx:
+            p.montar_corrida()
+        self.assertIn("O tanque de " + chave, str(ctx.exception))
 
     def test_digitado_no_lugar_do_treino_da_a_conta_das_fotos(self):
         p = self.p
@@ -407,72 +416,80 @@ class PainelDaEstrategia(unittest.TestCase):
         p._pneus[MACIO]["vida"].set("14")
         p._pneus[MACIO]["queda_volta"].set("10")
         p._pneus[MACIO]["queda_s"].set("0,3")
-        self._digitar(p, MEDIO, "1:28.5284")
+        self._digitar(p, MEDIO, " ".join("%.3f" % t for t in FOTO_MEDIO))
+        p._pneus[MEDIO]["forma"].set(ui_report._ROTULO_FORMA["constante"])
+        p._recalcular_modelos()
         res = p.calcular_agora()
         self.assertEqual(sorted(n for _c, n in res["melhor"]["stints"]), [13, 14])
         medio = next(e for e in res["finalistas"] if e["stints"] == [(MEDIO, 27)])
         self.assertAlmostEqual(medio["determinista"]["tempo_s"], 2390.27, delta=0.05)
-        self.raiz.update()
-        textos = [str(w.cget("text")) for w in _widgets(self.p.area.corpo)
-                  if w.winfo_class() in ("TLabel", "Label")]
-        self.assertTrue(any("tempo digitado" in t for t in textos))
 
-    def test_digitado_com_treino_do_mesmo_pneu_diz_qual(self):
-        self.p._novo_manual(MACIO, "1:26.0")
-        with self.assertRaises(ValueError) as ctx:
-            self.p.calcular_agora()
-        self.assertIn("já tem voltas de treino", str(ctx.exception))
-        # enquanto digita, não quebra: vira aviso e a linha fica de fora
-        self.p._manuais_editados()
-        self.assertFalse(self.p._modelos[MACIO].get("manual"))
-        self.assertTrue(self.p._avisos_manuais)
+    def test_digitadas_somam_ao_treino_do_mesmo_pneu_e_mapa(self):
+        gravadas = self.p._modelos[MACIO]["n_voltas"]
+        self._digitar(self.p, MACIO, "1:26.8 1:26.9 1:26.7 1:27.0 1:26.9")
+        m = self.p._modelos[MACIO]
+        self.assertEqual(m["n_voltas"], gravadas + 5)
+        self.assertEqual(m["voltas_digitadas"], 5)
+        self.assertEqual(m["consumo"], "medido")       # das gravadas
 
     def test_tempo_invalido_diz_qual(self):
-        self.p._novo_manual(MEDIO, "1:75")
+        self.p._novo_manual(MEDIO, "1", "1:28.5 1:75")
         with self.assertRaises(ValueError) as ctx:
             self.p.calcular_agora()
-        self.assertIn("Tempo de volta de " + MEDIO, str(ctx.exception))
+        self.assertIn("Voltas digitadas de " + MEDIO, str(ctx.exception))
         self.p._manuais = []
-        self.p._novo_manual("", "1:28.0")
+        self.p._novo_manual("", "1", "1:28.0")
         with self.assertRaises(ValueError) as ctx:
             self.p.calcular_agora()
         self.assertIn("escolha o pneu", str(ctx.exception))
 
+    def test_poucas_voltas_digitadas_avisam(self):
+        self._digitar(self.p, MEDIO, "1:28.5 1:28.6")
+        self.assertNotIn(MEDIO, self.p._modelos)
+        self.assertTrue(any("2 volta(s) digitada(s)" in a
+                            for a in self.p._avisos_manuais))
+
     def test_linha_removida_sai_da_conta(self):
-        self._digitar(self.p, MEDIO, "1:28.5")
+        self._digitar(self.p, MEDIO, " ".join(["1:28.5"] * 6))
         self.p._remover_manual(0)
         self.assertNotIn(MEDIO, self.p._modelos)
 
     def test_digitados_e_combustivel_ficam_guardados(self):
         memoria = {}
         a = self._painel_com_memoria(memoria)
+        voltas = " ".join(["1:28.5"] * 6)
         try:
             a.mostrar(self.macio)
-            self._digitar(a, MEDIO, "1:28.5")
+            self._digitar(a, MEDIO, voltas, mapa="2")
+            a._autonomia[MEDIO + " · mapa 2"].set("20")
             a.var_comb_ini.set("40")
             a.calcular_agora()
         finally:
             a.destroy()
         guardado = memoria["Road Atlanta"]
         self.assertEqual(guardado["combustivel_inicial"], "40")
-        self.assertEqual(guardado["manuais"], [{"pneu": MEDIO, "tempo": "1:28.5"}])
+        self.assertEqual(guardado["manuais"],
+                         [{"pneu": MEDIO, "mapa": "2", "voltas": voltas}])
+        self.assertEqual(guardado["autonomia"], {MEDIO + " · mapa 2": "20"})
         b = self._painel_com_memoria(memoria)
         try:
             b.mostrar(_sessao(MACIO, FOTO_MACIO, pista="Road Atlanta"))
             self.assertEqual(b.var_comb_ini.get(), "40")
-            self.assertIn(MEDIO, b._modelos)
-            self.assertAlmostEqual(b.montar_corrida().combustivel_inicial_l, 40.0)
+            self.assertIn(MEDIO + " · mapa 2", b._modelos)
+            c = b.montar_corrida()
+            self.assertAlmostEqual(c.combustivel_inicial_l, 40.0)
+            self.assertEqual(c.autonomia_voltas, {MEDIO + " · mapa 2": 20})
         finally:
             b.destroy()
 
-    def test_sem_sessao_so_com_pneus_digitados(self):
+    def test_sem_sessao_so_com_stints_digitados(self):
         memoria = {}
         p = self._painel_com_memoria(memoria)
         try:
             p.mostrar(None)
             self.assertEqual(p._modelos, {})
-            self._digitar(p, MACIO, "1:26.6")
-            self._digitar(p, MEDIO, "1:28.5")
+            self._digitar(p, MACIO, "1:26.6 1:26.7 1:26.6 1:26.8 1:26.7 1:26.9")
+            self._digitar(p, MEDIO, "1:28.5 1:28.5 1:28.6 1:28.5 1:28.6 1:28.7")
             p.var_voltas.set("27")
             p._pneus[MACIO]["vida"].set("14")
             res = p.calcular_agora()
@@ -486,10 +503,12 @@ class PainelDaEstrategia(unittest.TestCase):
             self.assertEqual(set(q._modelos), {MACIO, MEDIO})
         finally:
             q.destroy()
+
     def test_consumo_nao_se_digita(self):
         # 0.16.0: o consumo depende da tocada e do mapa de combustível, então
         # vem do treino; o "consumo na prova" e o consumo do pneu digitado
-        # saíram. Preferência antiga com eles abre normalmente.
+        # saíram. Preferência antiga com eles abre normalmente — e o pneu
+        # digitado de antes (um tempo só) vira um stint de uma volta (0.17.0).
         p = self.p
         self.assertFalse(hasattr(p, "var_cons_prova"))
         self.assertNotIn("consumo_prova", p.estado())
@@ -497,9 +516,9 @@ class PainelDaEstrategia(unittest.TestCase):
                            "manuais": [{"pneu": MEDIO, "tempo": "1:28.5",
                                         "consumo": "2,4"}]})
         self.assertEqual(p.var_voltas.get(), "27")
-        self.assertEqual(p.estado()["manuais"], [{"pneu": MEDIO, "tempo": "1:28.5"}])
+        self.assertEqual(p.estado()["manuais"],
+                         [{"pneu": MEDIO, "mapa": "1", "voltas": "1:28.5"}])
         self.assertFalse(hasattr(p.montar_corrida(), "consumo_prova_l"))
-
 
     def test_parada_zero_e_recusada(self):
         for valor in ("0", "-5"):

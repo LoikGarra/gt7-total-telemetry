@@ -488,7 +488,8 @@ def _voltas_atipicas(tempos: Sequence[float],
 
 
 def modelos_das_sessoes(sessoes: Sequence[Session], forma: str = "auto",
-                        formas: Optional[Dict[str, str]] = None
+                        formas: Optional[Dict[str, str]] = None,
+                        digitadas: Optional[Sequence[Dict[str, Any]]] = None
                         ) -> Dict[str, Dict[str, Any]]:
     """Um modelo por composto rotulado, juntando os stints de várias sessões.
 
@@ -501,6 +502,12 @@ def modelos_das_sessoes(sessoes: Sequence[Session], forma: str = "auto",
     outro com o médio. Cada stint começa com idade zero, venha de que sessão
     vier. `formas` força a curva de um composto ("constante" para o piloto que
     sabe que o tanque esvaziando compensa o desgaste); o resto fica em `forma`.
+
+    `digitadas` (0.17.0): stints que o piloto não gravou e digita volta a
+    volta — {"pneu", "mapa", "tempos": [s, s, ...]}. Entram como um stint a
+    mais daquele pneu e mapa, com idade 0, 1, 2...; não trazem combustível,
+    então o pneu daquela opção fica junto com o tanque (como num stint só) e
+    o consumo é o das voltas gravadas, se houver.
     """
     from . import analysis as an
     por_composto: Dict[str, List[Tuple[float, float, float]]] = {}
@@ -518,6 +525,7 @@ def modelos_das_sessoes(sessoes: Sequence[Session], forma: str = "auto",
             # o ritmo e o consumo. Daqui em diante `pneu` é a opção ("Racing
             # Soft" no mapa 1, "Racing Soft · mapa 3"...).
             mapa = int(st.get("mapa") or 1)
+            sem_mapa = not st.get("mapa")
             partes[chave_opcao(pneu, mapa)] = (pneu, mapa)
             pneu = chave_opcao(pneu, mapa)
             usadas = 0
@@ -544,7 +552,7 @@ def modelos_das_sessoes(sessoes: Sequence[Session], forma: str = "auto",
                 f = v.canal("fuel")
                 combustivel = f[0] if f else 0.0
                 por_composto.setdefault(pneu, []).append(
-                    (float(k), float(combustivel), v.tempo_ms / 1000.0))
+                    (float(k), float(combustivel), v.tempo_ms / 1000.0, 1))
                 gasto = (f[0] - f[-1]) if len(f) >= 2 and f[0] > f[-1] else 0.0
                 d = extras.setdefault(pneu, {"consumos": [], "stints": 0,
                                              "sessoes": set()})
@@ -554,6 +562,30 @@ def modelos_das_sessoes(sessoes: Sequence[Session], forma: str = "auto",
                 usadas += 1
             if usadas:
                 extras[pneu]["stints"] += 1
+                if sem_mapa:
+                    extras[pneu]["sem_mapa"] = extras[pneu].get("sem_mapa", 0) + 1
+
+    # Stints digitados pelo piloto (0.17.0), volta a volta.
+    for dig in digitadas or ():
+        pneu = " ".join(str(dig.get("pneu") or "").split())
+        tempos_d = [float(t) for t in (dig.get("tempos") or []) if float(t) > 0]
+        if not pneu or not tempos_d:
+            continue
+        mapa = int(dig.get("mapa") or 1)
+        chave = chave_opcao(pneu, mapa)
+        partes[chave] = (pneu, mapa)
+        d = extras.setdefault(chave, {"consumos": [], "stints": 0,
+                                      "sessoes": set()})
+        picos = _voltas_atipicas(tempos_d)
+        usadas = 0
+        for k, t in enumerate(tempos_d):
+            if k in picos:
+                d.setdefault("atipicas", []).append((k + 1, t, picos[k]))
+                continue
+            por_composto.setdefault(chave, []).append((float(k), 0.0, t, 0))
+            usadas += 1
+        if usadas:
+            d["stints"] += 1
 
     saida: Dict[str, Dict[str, Any]] = {}
     for nome, pontos in por_composto.items():
@@ -562,10 +594,16 @@ def modelos_das_sessoes(sessoes: Sequence[Session], forma: str = "auto",
         idades = [p[0] for p in pontos]
         combs = [p[1] for p in pontos]
         tempos = [p[2] for p in pontos]
+        gravados = [p for p in pontos if p[3]]
+        combs_g = [p[1] for p in gravados]
+        n_digitadas = len(pontos) - len(gravados)
         composto, mapa = partes[nome]
         # a curva escolhida na tabela vale para o pneu em qualquer mapa
         pedida = (formas or {}).get(nome) or (formas or {}).get(composto) or forma
-        m = ajustar(idades, combs, tempos, usar_combustivel=True, forma=pedida)
+        # voltas digitadas não têm tanque: com elas, pneu e combustível
+        # ficam juntos (o tanque delas seria inventado)
+        m = ajustar(idades, combs, tempos, usar_combustivel=not n_digitadas,
+                    forma=pedida)
         if not m:
             continue
         d = extras.get(nome, {})
@@ -584,9 +622,19 @@ def modelos_das_sessoes(sessoes: Sequence[Session], forma: str = "auto",
             "idades": idades,
             "melhor_s": min(tempos),
             # o tanque não mudou no treino (modo sem consumo de combustível)
-            "combustivel_constante": (max(combs) - min(combs)) < 0.5 if combs else True,
-            "combustivel_medio_l": sum(combs) / len(combs) if combs else 0.0,
+            "combustivel_constante": ((max(combs_g) - min(combs_g)) < 0.5
+                                      if combs_g else True),
+            "combustivel_medio_l": sum(combs_g) / len(combs_g) if combs_g else 0.0,
             "media_s": sum(tempos) / len(tempos),
+            # de onde vieram as voltas e o consumo (0.17.0): consumo medido
+            # pela telemetria, desligado no treino (voltas gravadas sem o
+            # tanque baixar) ou sem dado (só voltas digitadas)
+            "voltas_gravadas": len(gravados),
+            # stints sem o mapa marcado (considerados no mapa 1)
+            "stints_sem_mapa": d.get("sem_mapa", 0),
+            "voltas_digitadas": n_digitadas,
+            "consumo": ("medido" if consumos else
+                        "desligado" if gravados else "sem dado"),
         })
         saida[nome] = m
     return saida
@@ -617,9 +665,9 @@ def modelo_manual(composto: str, tempo_s: float, consumo_l_volta: float = 0.0,
     evento valem do mesmo jeito: o digitado conta como se fosse medido no
     treino. Sem ajuste não há incerteza de coeficiente (`inv` vazio); `sigma`
     é a oscilação volta a volta que o Monte Carlo sorteia — quem chama passa
-    a do treino dos outros pneus, se houver. Sem piso de melhor volta. O
-    tempo digitado conta como o do mapa 1, o padrão do jogo; os outros mapas
-    saem de `com_mapas_derivados`, como para um pneu treinado.
+    a do treino dos outros pneus, se houver. Sem piso de melhor volta. Conta
+    como o mapa 1. (A aba não usa mais isto desde a 0.17.0: o piloto digita
+    os tempos de cada volta, que entram em `modelos_das_sessoes`.)
     """
     t = float(tempo_s)
     return {
@@ -640,133 +688,6 @@ def modelos_da_sessao(sessao: Session,
                       forma: str = "auto") -> Dict[str, Dict[str, Any]]:
     """Os modelos de uma sessão só. Ver `modelos_das_sessoes`."""
     return modelos_das_sessoes([sessao], forma=forma)
-
-
-def efeitos_dos_mapas(modelos: Dict[str, Dict[str, Any]]
-                      ) -> Dict[Tuple[int, int], Dict[str, Any]]:
-    """O que trocar de mapa de combustível faz, medido no treino (0.16.0).
-
-    Para cada par de mapas (a, b) com algum pneu treinado nos dois: quanto a
-    volta muda no b (s, média das voltas de pneu que os dois treinos
-    cobriram, com o mesmo tanque) e quanto o consumo se multiplica. Vários
-    pneus medidos: média pesada pelas voltas do menor treino. A conta não
-    usa números de fora: o efeito é o da SUA tocada, como o resto."""
-    por_comp: Dict[str, Dict[int, Dict[str, Any]]] = {}
-    for m in modelos.values():
-        if m.get("manual") or m.get("derivado"):
-            continue
-        por_comp.setdefault(m.get("composto") or "", {})[int(m.get("mapa") or 1)] = m
-    medidas: Dict[Tuple[int, int], List[Tuple[float, Optional[float], float, str]]] = {}
-    for comp, mapas in sorted(por_comp.items()):
-        for a, b in itertools.combinations(sorted(mapas), 2):
-            ma, mb = mapas[a], mapas[b]
-            k_max = int(min(ma.get("idade_max_treinada", 0.0),
-                            mb.get("idade_max_treinada", 0.0)))
-            tanque = (ma.get("combustivel_medio_l", 0.0)
-                      + mb.get("combustivel_medio_l", 0.0)) / 2.0
-            dt = sum(_prever_com(mb, mb["beta"], k, tanque)
-                     - _prever_com(ma, ma["beta"], k, tanque)
-                     for k in range(k_max + 1)) / (k_max + 1)
-            ca, cb = ma.get("consumo_l_volta", 0.0), mb.get("consumo_l_volta", 0.0)
-            rho = cb / ca if ca > 0 and cb > 0 else None
-            peso = float(min(ma.get("n_voltas", 0), mb.get("n_voltas", 0)) or 1)
-            medidas.setdefault((a, b), []).append((dt, rho, peso, comp))
-    efeitos = {}
-    for par, lst in medidas.items():
-        soma_p = sum(p for _d, _r, p, _c in lst)
-        com_rho = [(r, p) for _d, r, p, _c in lst if r]
-        efeitos[par] = {
-            "dt_s": sum(d * p for d, _r, p, _c in lst) / soma_p,
-            "consumo_x": (sum(r * p for r, p in com_rho) / sum(p for _r, p in com_rho)
-                          if com_rho else None),
-            "pneus": [c for _d, _r, _p, c in lst]}
-    return efeitos
-
-
-def com_mapas_derivados(modelos: Dict[str, Dict[str, Any]]
-                        ) -> Dict[str, Dict[str, Any]]:
-    """Os modelos mais cada pneu nos mapas de combustível em que ele não
-    foi treinado, quando o efeito do mapa foi medido noutro pneu (0.16.0).
-
-    Treinar todos os pneus em todos os mapas seria caro. Basta um pneu
-    treinado em dois mapas: a diferença de ritmo e de consumo entre eles
-    (`efeitos_dos_mapas`) vale para os outros pneus, que ganham a opção
-    "pneu · mapa N" estimada. A conta supõe que o mapa muda o ritmo e o
-    consumo do mesmo jeito em todo pneu — o resultado diz quando uma opção
-    estimada está na estratégia escolhida."""
-    efeitos = efeitos_dos_mapas(modelos)
-    saida = dict(modelos)
-    if not efeitos:
-        return saida
-    conhecidos = sorted({a for a, _b in efeitos} | {b for _a, b in efeitos})
-
-    def direto(a: int, b: int):
-        if (a, b) in efeitos:
-            e = efeitos[(a, b)]
-            return e["dt_s"], e["consumo_x"], list(e["pneus"])
-        if (b, a) in efeitos:
-            e = efeitos[(b, a)]
-            return (-e["dt_s"], (1.0 / e["consumo_x"]) if e["consumo_x"] else None,
-                    list(e["pneus"]))
-        return None
-
-    def efeito(a: int, b: int):
-        e = direto(a, b)
-        if e is not None:
-            return e
-        for c in conhecidos:            # um mapa no meio do caminho
-            e1, e2 = direto(a, c), direto(c, b)
-            if e1 is not None and e2 is not None:
-                rho = e1[1] * e2[1] if e1[1] and e2[1] else None
-                return e1[0] + e2[0], rho, sorted(set(e1[2]) | set(e2[2]))
-        return None
-
-    por_comp: Dict[str, Dict[int, str]] = {}
-    for chave, m in modelos.items():
-        if not m.get("derivado"):
-            por_comp.setdefault(m.get("composto") or chave, {})[
-                int(m.get("mapa") or 1)] = chave
-    for comp, mapas in sorted(por_comp.items()):
-        for b in conhecidos:
-            if b in mapas:
-                continue
-            fontes = []
-            for a, chave_a in sorted(mapas.items()):
-                e = efeito(a, b)
-                if e is not None:
-                    fontes.append((modelos[chave_a].get("n_voltas", 0), -a, chave_a, e))
-            if not fontes:
-                continue
-            _n, menos_a, chave_a, (dt, rho, pneus) = max(fontes, key=lambda f: f[:2])
-            saida[chave_opcao(comp, b)] = _modelo_derivado(
-                modelos[chave_a], chave_a, b, -menos_a, dt, rho, pneus)
-    return saida
-
-
-def _modelo_derivado(fonte: Dict[str, Any], chave_fonte: str, mapa: int,
-                     mapa_fonte: int, dt: float, rho: Optional[float],
-                     pneus: List[str]) -> Dict[str, Any]:
-    """O modelo de `fonte` levado para outro mapa: a volta muda `dt` s (a
-    curva do pneu é a mesma) e o consumo é multiplicado por `rho` (sem rho
-    medido, fica o da fonte)."""
-    m = dict(fonte)
-    beta = list(fonte["beta"])
-    beta[0] += dt
-    m["beta"] = beta
-    coef = dict(fonte.get("coef") or {})
-    coef["base"] = coef.get("base", fonte["beta"][0]) + dt
-    m["coef"] = coef
-    if fonte.get("melhor_s"):
-        m["melhor_s"] = fonte["melhor_s"] + dt
-    m["media_s"] = fonte.get("media_s", 0.0) + dt
-    m["voltas_s"] = [t + dt for t in fonte.get("voltas_s") or []]
-    if rho:
-        m["consumo_l_volta"] = fonte.get("consumo_l_volta", 0.0) * rho
-    m["mapa"] = mapa
-    m["atipicas"] = []
-    m["derivado"] = {"de": chave_fonte, "mapa_de": mapa_fonte, "dt_s": dt,
-                     "consumo_x": rho, "medido_em": pneus}
-    return m
 
 
 def degradacao_por_volta(modelo: Dict[str, Any], idade: float = 0.0) -> float:
@@ -867,9 +788,17 @@ class Corrida:
         # multiplicadores da prova: 1.
         # (O "consumo na prova" digitado, da 0.15.0, saiu na 0.16.0: o
         # consumo depende da tocada e do mapa de combustível, então vem do
-        # treino de cada pneu em cada mapa — ver `com_mapas_derivados`.)
+        # treino de cada pneu em cada mapa; a 0.17.0 tirou também a
+        # propagação do efeito de um mapa de um pneu para os outros.)
         self.mult_consumo = kw.get("mult_consumo", 1.0)
         self.mult_desgaste = kw.get("mult_desgaste", 1.0)
+        # Quantas voltas o tanque cheio dura, por opção (pneu · mapa), quando
+        # o consumo não foi medido: treino com o consumo desligado ou só
+        # voltas digitadas (0.17.0). Ausente = o tanque dura a prova toda. O
+        # consumo medido sempre vale mais que isto.
+        self.autonomia_voltas: Dict[str, int] = {
+            c: int(n) for c, n in dict(kw.get("autonomia_voltas", {})).items()
+            if n and int(n) > 0}
         # limite de vida por composto, em voltas (0 = só o combustível limita)
         self.vida_pneu: Dict[str, int] = dict(kw.get("vida_pneu", {}))
         # queda informada pelo piloto: composto -> (a partir da volta N do
@@ -1070,7 +999,12 @@ def _tetos_por_composto(corrida: Corrida, modelos: Dict[str, Dict[str, Any]],
                                          corrida.vida_pneu.get(c, 0))
         por_pneu = int(por_pneu / corrida.mult_desgaste) if por_pneu else 0
         consumo = _consumo(modelos[c], corrida)
-        por_tanque = max(1, int(corrida.tanque_l / consumo)) if consumo > 0 else voltas
+        if consumo > 0:
+            por_tanque = max(1, int(corrida.tanque_l / consumo))
+        else:
+            # consumo não medido: a autonomia que o piloto informou, ou a
+            # prova toda
+            por_tanque = corrida.autonomia_voltas.get(c) or voltas
         tetos[c] = max(1, min(por_pneu or voltas, por_tanque, voltas))
     return tetos
 
@@ -1099,6 +1033,85 @@ def _tetos_primeiro(corrida: Corrida, modelos: Dict[str, Dict[str, Any]],
 
 
 PARADAS_TETO = 30          # nenhuma prova precisa de mais que isso
+
+# ---------------------------------------------------------------------------
+# Confiança no treino de cada opção (0.17.0)
+# ---------------------------------------------------------------------------
+# Mínimo para uma opção (pneu · mapa) entrar na conta, e o que dá confiança
+# alta. Dois números, e os dois importam:
+#  - voltas limpas: abaixo de 5 a curva do pneu não aparece acima do ruído
+#    da pilotagem. Medido em 12/09/2026: com 5 voltas a degradação sai com
+#    ±0,19 s/volta e a estratégia escolhida pode ser a errada; com 12, ±0,06.
+#  - alcance: até que volta do jogo de pneus o treino foi (o stint mais
+#    longo), contra o stint mais longo que a prova pode pedir daquela opção
+#    (`stint_maximo`: a prova, a vida informada, o tanque). A conta não
+#    extrapola mais que 3× o que viu; com 2/3 visto, a extrapolação é curta.
+VOLTAS_MINIMAS = 5
+VOLTAS_BOAS = 12
+NIVEIS_CONFIANCA = ("insuficiente", "média", "alta")
+
+
+def stint_maximo(corrida: Corrida, modelos: Dict[str, Dict[str, Any]],
+                 chave: str) -> int:
+    """O stint mais longo que a prova pode pedir da opção: a prova inteira,
+    limitada pela vida que o piloto informou e pelo tanque (consumo medido,
+    ou a autonomia informada)."""
+    if corrida.por_tempo:
+        disp = [c for c in (corrida.compostos_disponiveis or modelos)
+                if c in modelos and modelos[c].get("media_s", 0.0) > 0]
+        ref = min((modelos[c]["media_s"] for c in disp), default=90.0)
+        voltas = int(math.ceil(corrida.duracao_s / max(1.0, ref))) + 1
+    else:
+        voltas = max(1, int(corrida.voltas))
+    return _tetos_por_composto(corrida, modelos, [chave], voltas)[chave]
+
+
+def confianca(modelo: Dict[str, Any], stint_max: int) -> Dict[str, Any]:
+    """Quanto o treino de uma opção sustenta a conta: "insuficiente" (fica
+    fora da conta), "média" ou "alta", e o que falta treinar."""
+    n = int(modelo.get("n_voltas", 0) or 0)
+    alcance = int(round(modelo.get("idade_max_treinada", 0.0))) + 1 if n else 0
+    stint_max = max(1, int(stint_max))
+    minimo = max(VOLTAS_MINIMAS, int(math.ceil(stint_max / 3.0)))
+    bom = max(VOLTAS_BOAS, int(math.ceil(2.0 * stint_max / 3.0)))
+    if n < VOLTAS_MINIMAS or alcance * 3 < stint_max:
+        nivel = "insuficiente"
+        if n < VOLTAS_MINIMAS and alcance >= minimo:
+            falta = "mais %d volta(s) limpa(s)" % (VOLTAS_MINIMAS - n)
+        else:
+            falta = "um stint de pelo menos %d voltas (o maior tem %d)" % (
+                minimo, alcance)
+    elif n >= VOLTAS_BOAS and alcance * 3 >= 2 * stint_max:
+        nivel, falta = "alta", ""
+    else:
+        nivel = "média"
+        falta = ("para confiança alta, um stint de %d voltas (o maior tem %d)"
+                 % (bom, alcance) if alcance < bom else
+                 "para confiança alta, %d voltas limpas (tem %d)" % (bom, n))
+    return {"nivel": nivel, "voltas": n, "alcance": alcance,
+            "stint_max": stint_max, "minimo": minimo, "bom": bom, "falta": falta}
+
+
+def confianca_das_opcoes(corrida: Corrida, modelos: Dict[str, Dict[str, Any]]
+                         ) -> Dict[str, Dict[str, Any]]:
+    """`confianca` de cada opção que a conta pode usar."""
+    disp = [c for c in (corrida.compostos_disponiveis or modelos) if c in modelos]
+    return {c: confianca(modelos[c], stint_maximo(corrida, modelos, c))
+            for c in disp}
+
+
+def _so_com_confianca(corrida: Corrida, modelos: Dict[str, Dict[str, Any]]
+                      ) -> Tuple[Corrida, Dict[str, Dict[str, Any]], List[str]]:
+    """A prova só com as opções que têm o treino mínimo, a confiança de cada
+    uma e uma frase por opção que ficou de fora."""
+    confi = confianca_das_opcoes(corrida, modelos)
+    fora = ["%s fica fora da conta: o treino não tem o mínimo para um stint "
+            "de até %d voltas — falta %s" % (c, i["stint_max"], i["falta"])
+            for c, i in sorted(confi.items()) if i["nivel"] == "insuficiente"]
+    filtrada = copy.copy(corrida)
+    filtrada.compostos_disponiveis = sorted(
+        c for c, i in confi.items() if i["nivel"] != "insuficiente")
+    return filtrada, confi, fora
 
 
 class Cancelado(Exception):
@@ -1551,25 +1564,73 @@ def avaliar(corrida: Corrida, modelos: Dict[str, Dict[str, Any]],
             finalistas: int = 8, n_mc: int = 2000,
             semente: int = 20260912,
             incluir_pilotagem: bool = True,
-            aviso: Optional[Callable[[str], bool]] = None) -> Dict[str, Any]:
+            aviso: Optional[Callable[[str], bool]] = None,
+            exigir_confianca: bool = False) -> Dict[str, Any]:
     """Enumera, peneira pela média e sorteia as finalistas.
 
     `aviso(texto)` (opcional) é chamado a cada etapa — quantas paradas está
     testando, que finalista está sorteando —; devolvendo False, o cálculo
     para com `Cancelado` (0.15.0).
+
+    `exigir_confianca` (0.17.0; a aba sempre pede): opção sem o treino mínimo
+    (`confianca`) fica fora da conta, e o resultado diz o que falta treinar.
     """
-    if corrida.por_tempo:
-        return _avaliar_por_tempo(corrida, modelos, finalistas, n_mc, semente,
-                                  incluir_pilotagem, aviso)
     if not modelos:
         return {"erro": "nenhum pneu: rotule os stints do treino ou digite "
-                        "um pneu com o tempo de volta"}
+                        "as voltas de um pneu"}
+    confi: Dict[str, Dict[str, Any]] = {}
+    fora: List[str] = []
+    if exigir_confianca:
+        corrida, confi, fora = _so_com_confianca(corrida, modelos)
+        if not corrida.compostos_disponiveis:
+            obrig = list(corrida.compostos_obrigatorios)
+            return {"erro": "nenhum pneu com o treino mínimo para esta prova%s. "
+                            % (" (e o regulamento obriga a usar %s)"
+                               % " e ".join(obrig) if obrig else "")
+                            + " ".join(f + "." for f in fora),
+                    "confianca": confi}
+    if corrida.por_tempo:
+        res = _avaliar_por_tempo(corrida, modelos, finalistas, n_mc, semente,
+                                 incluir_pilotagem, aviso)
+        return _com_confianca(res, confi, fora)
+    return _com_confianca(_avaliar_por_voltas(corrida, modelos, finalistas, n_mc,
+                                              semente, incluir_pilotagem, aviso),
+                          confi, fora)
+
+
+def _com_confianca(res: Dict[str, Any], confi: Dict[str, Dict[str, Any]],
+                   fora: List[str]) -> Dict[str, Any]:
+    """Põe no resultado a confiança de cada opção e o que ficou de fora."""
+    if not confi:
+        return res
+    res["confianca"] = confi
+    if "erro" in res:
+        if fora:
+            res["erro"] += " " + " ".join(f + "." for f in fora)
+        return res
+    res["avisos"] = list(fora) + list(res.get("avisos", []))
+    usados = {c for c, _n in res["melhor"]["stints"]}
+    for c in sorted(usados):
+        i = confi.get(c)
+        if i and i["nivel"] == "média":
+            res["notas"].append("%s: confiança média no treino — %s."
+                                % (c, i["falta"]))
+    return res
+
+
+def _avaliar_por_voltas(corrida: Corrida, modelos: Dict[str, Dict[str, Any]],
+                        finalistas: int, n_mc: int, semente: int,
+                        incluir_pilotagem: bool,
+                        aviso: Optional[Callable[[str], bool]] = None
+                        ) -> Dict[str, Any]:
+    """`avaliar` para a prova por voltas."""
     sem_treino = _obrigatorios_sem_treino(corrida, modelos)
     if sem_treino:
-        return {"erro": "o regulamento obriga a usar %s, mas não há voltas de "
-                        "treino rotuladas com esse pneu nas sessões escolhidas "
-                        "nem tempo digitado para ele (ou ele não está entre os "
-                        "pneus permitidos)" % " e ".join(sem_treino)}
+        return {"erro": "o regulamento obriga a usar %s, mas não há treino "
+                        "dele que a conta possa usar: sem voltas rotuladas nas "
+                        "sessões escolhidas nem digitadas, fora dos pneus e "
+                        "mapas considerados, ou sem o treino mínimo"
+                        % " e ".join(sem_treino)}
     if corrida.paradas_min + 1 > corrida.voltas:
         return {"erro": "%d parada(s) obrigatória(s) não cabem em %d volta(s)"
                         % (corrida.paradas_min, corrida.voltas)}
@@ -1683,23 +1744,15 @@ def _avisos_do_treino(melhor: Dict[str, Any], modelos: Dict[str, Dict[str, Any]]
                 "±%.2f s só de extrapolação"
                 % (nome, treinado, n_v, e_fim))
     notas = descrever_atipicas(modelos)
-    usados = {c for c, _n in melhor["stints"]}
+    autonomia = corrida.autonomia_voltas if corrida is not None else {}
     for nome, m in sorted(modelos.items()):
-        if m.get("derivado"):
-            # pneu num mapa sem treino: só interessa se a vencedora o usa
-            if nome in usados:
-                d = m["derivado"]
-                notas.append(
-                    "%s não foi treinado: sai do treino dele no mapa %d e do "
-                    "efeito do mapa %d medido em %s (%+.2f s por volta, %s). "
-                    "A conta supõe que o mapa muda o ritmo e o consumo do "
-                    "mesmo jeito em todos os pneus; treinar este pneu neste "
-                    "mapa tira a suposição."
-                    % (nome, d["mapa_de"], m.get("mapa", 1),
-                       " e ".join(d["medido_em"]), d["dt_s"],
-                       ("consumo ×%.2f" % d["consumo_x"]) if d.get("consumo_x")
-                       else "consumo igual: não deu para medir"))
-            continue
+        if m.get("voltas_digitadas"):
+            notas.append(
+                "%s: %d volta(s) digitada(s)%s — sem tanque nelas, a curva traz "
+                "pneu e combustível juntos."
+                % (nome, m["voltas_digitadas"],
+                   " somadas a %d gravada(s)" % m["voltas_gravadas"]
+                   if m.get("voltas_gravadas") else ""))
         if m.get("manual"):
             notas.append(
                 "%s: tempo digitado (%s), sem treino — constante na prova; a "
@@ -1717,16 +1770,24 @@ def _avisos_do_treino(melhor: Dict[str, Any], modelos: Dict[str, Dict[str, Any]]
             continue
         sem_consumo = m.get("consumo_l_volta", 0.0) <= 0
         if sem_consumo:
-            # Treino num modo sem consumo (o tanque fica em 100 L): a conta
-            # não teria limite de tanque nem peso de combustível — e antes
-            # não dizia nada (Suzuka, Spa e Yas Marina, 03-04/11/2026). O
-            # consumo digitado da 0.15.0 saiu: ele depende da tocada e do
-            # mapa, então tem de vir do treino (0.16.0).
-            avisos.append(
-                "%s: o combustível não baixou no treino (modo sem consumo?) — "
-                "a conta não limita o tanque nem pesa o combustível. Para a "
-                "conta usar o combustível, treine com o consumo ligado, no "
-                "mapa de combustível que pretende usar." % nome)
+            # Treino num modo sem consumo (o tanque fica em 100 L), ou só
+            # voltas digitadas: a conta não sabe quanto o tanque dura. Vale a
+            # autonomia que o piloto informar; sem ela, a prova toda (0.17.0).
+            if autonomia.get(nome):
+                notas.append(
+                    "%s: consumo não medido (%s); vale a autonomia informada, "
+                    "%d volta(s) por tanque."
+                    % (nome, "desligado no treino"
+                       if m.get("consumo") == "desligado" else "voltas digitadas",
+                       autonomia[nome]))
+            else:
+                avisos.append(
+                    "%s: o combustível não baixou no treino (%s) — a conta "
+                    "supõe que o tanque dura a prova toda. Se não durar, "
+                    "informe quantas voltas ele dura, ou treine com o "
+                    "consumo ligado no mapa que pretende usar."
+                    % (nome, "consumo desligado" if m.get("consumo") == "desligado"
+                       else "só voltas digitadas"))
         if not m.get("combustivel_separavel"):
             if m.get("n_stints", 1) >= 2 and m.get("combustivel_constante"):
                 if not sem_consumo:
@@ -1761,8 +1822,10 @@ def _avisos_do_treino(melhor: Dict[str, Any], modelos: Dict[str, Dict[str, Any]]
         notas.append(
             "Todo o treino foi no mapa de combustível %d. Para a conta pesar "
             "economizar combustível com outro mapa (às vezes poupa uma "
-            "parada), faça um stint em outro mapa — um pneu basta — e marque "
-            "o mapa em Sessão → \"Pneus / stints...\"." % mapas.pop())
+            "parada), treine o pneu nesse mapa — o efeito do mapa é de cada "
+            "pneu, a conta não o leva de um pneu para outro — e marque o mapa "
+            "em Sessão → \"Pneus / stints...\" (ou digite as voltas)."
+            % mapas.pop())
     inicial = corrida.combustivel_inicial_l if corrida is not None else None
     if inicial is not None:
         primeiro, n1 = melhor["stints"][0]
@@ -1775,7 +1838,8 @@ def _avisos_do_treino(melhor: Dict[str, Any], modelos: Dict[str, Dict[str, Any]]
                 % ("%g" % round(inicial, 1), int(inicial / consumo + 1e-9),
                    primeiro, consumo, n1))
         sem = sorted(n for n, m in modelos.items()
-                     if m.get("consumo_l_volta", 0.0) <= 0)
+                     if m.get("consumo_l_volta", 0.0) <= 0
+                     and not autonomia.get(n))
         if sem:
             avisos.append(
                 "sem consumo conhecido para %s: o combustível inicial e o "
@@ -2084,15 +2148,13 @@ def _avaliar_por_tempo(corrida: Corrida, modelos: Dict[str, Dict[str, Any]],
                        aviso: Optional[Callable[[str], bool]] = None) -> Dict[str, Any]:
     """`avaliar` para a prova por tempo: enumera, ordena pelo tempo
     equivalente e sorteia as finalistas."""
-    if not modelos:
-        return {"erro": "nenhum pneu: rotule os stints do treino ou digite "
-                        "um pneu com o tempo de volta"}
     sem_treino = _obrigatorios_sem_treino(corrida, modelos)
     if sem_treino:
-        return {"erro": "o regulamento obriga a usar %s, mas não há voltas de "
-                        "treino rotuladas com esse pneu nas sessões escolhidas "
-                        "nem tempo digitado para ele (ou ele não está entre os "
-                        "pneus permitidos)" % " e ".join(sem_treino)}
+        return {"erro": "o regulamento obriga a usar %s, mas não há treino "
+                        "dele que a conta possa usar: sem voltas rotuladas nas "
+                        "sessões escolhidas nem digitadas, fora dos pneus e "
+                        "mapas considerados, ou sem o treino mínimo"
+                        % " e ".join(sem_treino)}
     volta_ref = _volta_referencia(corrida, modelos)
     candidatas = enumerar_por_tempo(corrida, modelos, por_combinacao=3,
                                     volta_ref=volta_ref, aviso=aviso)
