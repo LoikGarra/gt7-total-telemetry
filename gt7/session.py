@@ -68,6 +68,10 @@ PNEUS = ["Comfort Hard", "Comfort Medium", "Comfort Soft",
          "Racing Hard", "Racing Medium", "Racing Soft",
          "Intermediate", "Heavy Wet", "Dirt"]
 
+# Mapas de combustível do GT7 (1 a 6). O protocolo também não informa: o
+# piloto marca o de cada stint (0.16.0). Sem marcar = 1, o padrão do jogo.
+MAPAS_COMBUSTIVEL = ["1", "2", "3", "4", "5", "6"]
+
 # Marcações que você pode pôr numa volta para o relatório tratá-la direito.
 FLAGS_VOLTA = {
     "box": "parada nos boxes",
@@ -137,6 +141,10 @@ class Lap:
         self.flags: List[str] = []  # ver FLAGS_VOLTA
         self.nota: str = ""
         self.pneu: str = ""         # composto deste stint, informado por você
+        # mapa de combustível do stint (1 a 6), informado por você: o pacote
+        # não diz qual é. None = não informado, que a estratégia trata como o
+        # mapa 1, o padrão do jogo (0.16.0)
+        self.mapa: Optional[int] = None
         self.em_corrida = False     # gravada numa corrida (total de voltas > 0)
 
     def rotulo_flags(self) -> str:
@@ -543,7 +551,7 @@ def salvar(sessao: Session, caminho: Optional[str] = None) -> str:
     cur.execute("""CREATE TABLE volta (
         id INTEGER PRIMARY KEY, numero INTEGER, tempo_ms INTEGER,
         incluida INTEGER, parcial INTEGER, flags TEXT, nota TEXT,
-        pneu TEXT)""")
+        pneu TEXT, mapa INTEGER)""")
     cols = ", ".join("%s %s" % (n, t) for n, t in CHANNELS)
     cur.execute("CREATE TABLE amostra (volta_id INTEGER, %s)" % cols)
 
@@ -558,9 +566,9 @@ def salvar(sessao: Session, caminho: Optional[str] = None) -> str:
     marcadores = ",".join("?" * (len(CHANNELS) + 1))
     for v in sessao.voltas:
         cur.execute("INSERT INTO volta (numero, tempo_ms, incluida, parcial, "
-                    "flags, nota, pneu) VALUES (?,?,?,?,?,?,?)",
+                    "flags, nota, pneu, mapa) VALUES (?,?,?,?,?,?,?,?)",
                     (v.numero, v.tempo_ms, int(v.incluida), int(v.parcial),
-                     ",".join(v.flags), v.nota, v.pneu or ""))
+                     ",".join(v.flags), v.nota, v.pneu or "", v.mapa))
         vid = cur.lastrowid
         v.id = vid
         cur.executemany("INSERT INTO amostra VALUES (%s)" % marcadores,
@@ -637,24 +645,21 @@ def _ler_sessao(con: sqlite3.Connection, caminho: str) -> Session:
     campos = ", ".join(CHANNEL_NAMES)
     # materializa antes: reusar o mesmo cursor dentro do laço zera a consulta
     colunas_volta = [d[1] for d in cur.execute("PRAGMA table_info(volta)")]
-    tem_flags = "flags" in colunas_volta
-    tem_pneu = "pneu" in colunas_volta
-    campos_volta = "id, numero, tempo_ms, incluida, parcial"
-    if tem_flags:
-        campos_volta += ", flags, nota"
-    if tem_pneu:
-        campos_volta += ", pneu"
+    # só as colunas que este arquivo tem: os antigos não têm flags, pneu ou
+    # mapa (cada uma entrou por ALTER TABLE numa versão)
+    nomes_v = ["id", "numero", "tempo_ms", "incluida", "parcial"] + [
+        c for c in ("flags", "nota", "pneu", "mapa") if c in colunas_volta]
     voltas_db = cur.execute(
-        "SELECT %s FROM volta ORDER BY id" % campos_volta).fetchall()
+        "SELECT %s FROM volta ORDER BY id" % ", ".join(nomes_v)).fetchall()
     for linha_v in voltas_db:
-        vid, numero, tempo_ms, incluida, parcial = linha_v[:5]
-        v = Lap(numero, parcial=bool(parcial))
-        v.id, v.tempo_ms, v.incluida = vid, tempo_ms, bool(incluida)
-        if tem_flags:
-            v.flags = [f for f in (linha_v[5] or "").split(",") if f]
-            v.nota = linha_v[6] or ""
-        if tem_pneu:
-            v.pneu = linha_v[7 if tem_flags else 5] or ""
+        d = dict(zip(nomes_v, linha_v))
+        v = Lap(d["numero"], parcial=bool(d["parcial"]))
+        vid = d["id"]
+        v.id, v.tempo_ms, v.incluida = vid, d["tempo_ms"], bool(d["incluida"])
+        v.flags = [f for f in (d.get("flags") or "").split(",") if f]
+        v.nota = d.get("nota") or ""
+        v.pneu = d.get("pneu") or ""
+        v.mapa = int(d["mapa"]) if d.get("mapa") else None
         v.amostras = _refazer_fora(list(cur.execute(
             "SELECT %s FROM amostra WHERE volta_id=? ORDER BY rowid" % campos,
             (vid,))))
@@ -837,10 +842,13 @@ def atualizar_voltas(caminho: str, voltas: List[Lap]) -> None:
             con.execute("ALTER TABLE volta ADD COLUMN nota TEXT")
         if "pneu" not in colunas:
             con.execute("ALTER TABLE volta ADD COLUMN pneu TEXT")
+        if "mapa" not in colunas:
+            con.execute("ALTER TABLE volta ADD COLUMN mapa INTEGER")
         con.executemany(
-            "UPDATE volta SET incluida=?, flags=?, nota=?, pneu=? WHERE id=?",
-            [(int(v.incluida), ",".join(v.flags), v.nota, v.pneu or "", v.id)
-             for v in voltas if v.id])
+            "UPDATE volta SET incluida=?, flags=?, nota=?, pneu=?, mapa=? "
+            "WHERE id=?",
+            [(int(v.incluida), ",".join(v.flags), v.nota, v.pneu or "",
+              v.mapa, v.id) for v in voltas if v.id])
         con.commit()
     except sqlite3.Error as exc:
         # Silencioso este erro significava rotulo de pneu e inclusao de volta
@@ -878,23 +886,29 @@ def listar_sessoes() -> List[Dict[str, Any]]:
     return sorted(out, key=lambda x: x["mtime"], reverse=True)
 
 
-def atualizar_metadados(caminho: str, **campos: Any) -> None:
-    """Grava pista/pneu/notas/pista_auto de volta no arquivo da sessão."""
+def atualizar_metadados(caminho: str, **campos: Any) -> bool:
+    """Grava pista/pneu/notas/pista_auto de volta no arquivo da sessão.
+    False se não gravou (o motivo vai para o log)."""
     permitidos = {"pista", "pneu", "notas", "pista_auto", "pista_confianca",
                   "car_category"}
     campos = {k: v for k, v in campos.items() if k in permitidos}
     if not campos:
-        return
-    con = sqlite3.connect(caminho)
+        return False
+    con = None
     try:
+        # dentro do try: arquivo que nem abre também é falha de gravação
+        con = sqlite3.connect(caminho)
         atrib = ", ".join("%s=?" % k for k in campos)
         con.execute("UPDATE sessao SET %s" % atrib, tuple(campos.values()))
         con.commit()
+        return True
     except sqlite3.Error as exc:
         _reg.error("falha ao gravar metadados (%s) em %s: %s",
                    ", ".join(sorted(campos)), os.path.basename(caminho), exc)
+        return False
     finally:
-        con.close()
+        if con is not None:
+            con.close()
 
 
 def exportar(sessao: Session, destino: str) -> str:
@@ -911,7 +925,7 @@ def exportar(sessao: Session, destino: str) -> str:
 # posição da volta na sessão: o número se repete quando o contador do jogo
 # reinicia (Autopolis, 07/09: V0, V1, V0, V1...).
 COLUNAS_VOLTA_CSV = ["volta", "ordem", "parcial", "incluida", "tempo_volta_ms",
-                     "marcacoes", "pneu"]
+                     "marcacoes", "pneu", "mapa_combustivel"]
 
 
 def exportar_csv(sessao: Session, destino: str,
@@ -938,7 +952,7 @@ def exportar_csv(sessao: Session, destino: str,
             for v in escolhidas:
                 fixas = [v.numero, ordem.get(id(v), ""), int(v.parcial),
                          int(v.incluida), v.tempo_ms if v.tempo_ms > 0 else "",
-                         ",".join(v.flags), v.pneu or ""]
+                         ",".join(v.flags), v.pneu or "", v.mapa or ""]
                 for a in v.amostras:
                     w.writerow(fixas + list(a))
                     linhas += 1

@@ -127,24 +127,37 @@ Para investigar: `GT7_LOG=DEBUG`; o log fica em `logs/`.
 
 - Módulo de IA (`gt7/ai.py`, aba Comparar) está **parado** — não mexer nem
   migrar modelos sem pedido.
-- Estratégia: o piloto informa a prova (parada, regras, vida/queda/curva por
-  pneu, tempos extras) e o treino entra de várias sessões. Ele raciocina com
-  um stint por pneu, pneu e combustível juntos — separar os dois é sugestão,
-  não requisito. Prova por voltas ou por tempo (`Corrida(duracao_s=...)`): a
-  por tempo tem caminho próprio (`_avaliar_por_tempo`) e compara pelo tempo
-  equivalente (`_pontos`). Quantas paradas a CONTA decide (`enumerar`, busca
-  por conjunto de pneus + programação dinâmica, sobe paradas até piorar duas
-  vezes); o piloto só dá o mínimo e os pneus obrigatórios — não voltar a pedir
-  máximo de paradas. Pneu sem treino pode ser digitado (`modelo_manual`,
-  constante). Com combustível inicial fixado, a ordem importa: cada pneu
-  abre a prova, e o 2º stint depende do 1º (a sobra) — a programação
-  dinâmica continua exata pelo `usado`; conferir contra a força bruta se
-  mexer. Os multiplicadores (consumo ×, desgaste ×) ficam: são aplicados ao
-  que foi medido no treino (supõem treino a ×1). "Consumo na prova"
-  (`consumo_prova_l`) substitui o medido × multiplicador; toda conta de
-  combustível passa por `_consumo()`. Voltas ruins em sequência são
-  incidente, não desgaste (`_voltas_atipicas`, acima do melhor ritmo dos dois
-  lados).
+- Estratégia: o piloto responde as perguntas da prova (aba por perguntas
+  desde a 0.16.0: voltas/tempo, parada obrigatória, pneus obrigatórios e
+  permitidos POR DUREZA — `est.dureza`/`cumpre` —, combustível da largada,
+  multiplicadores; campo escondido não entra na conta) e o treino entra de
+  várias sessões. Ele raciocina com um stint por pneu, pneu e combustível
+  juntos — separar os dois é sugestão, não requisito. Cada stint da conta é
+  um PNEU NUM MAPA DE COMBUSTÍVEL (`chave_opcao`; mapa marcado por stint em
+  "Pneus / stints...", `Lap.mapa`; sem marcar = mapa 1 e a chave é só o
+  pneu); o efeito do mapa é medido no treino (`efeitos_dos_mapas`) e
+  estendido aos outros pneus (`com_mapas_derivados`). O consumo NÃO se
+  digita (o piloto pediu: depende da tocada e do mapa) — não voltar a pedir;
+  toda conta de combustível passa por `_consumo()`. Prova por voltas ou por
+  tempo (`Corrida(duracao_s=...)`): a por tempo tem caminho próprio
+  (`_avaliar_por_tempo`) e compara pelo tempo equivalente (`_pontos`).
+  Quantas paradas a CONTA decide (`enumerar`, busca por conjunto de opções +
+  programação dinâmica com prefixos guardados, `_divisoes_com_prefixos`,
+  sobe paradas até piorar duas vezes); o piloto só dá o mínimo e os pneus
+  obrigatórios — não voltar a pedir máximo de paradas. Pneu sem treino pode
+  ser digitado (`modelo_manual`, constante, mapa 1). Com combustível inicial
+  fixado, a ordem importa: cada pneu abre a prova, e o 2º stint depende do
+  1º (a sobra) — a programação dinâmica continua exata pelo `usado`;
+  conferir contra a força bruta se mexer. Otimização do motor tem de dar o
+  MESMO resultado (`tests/test_motor_estrategia.py` compara com o jeito
+  antigo); o Monte Carlo sorteia os pneus na ordem dos stints (`_na_ordem`),
+  nunca na de um `set`. Os multiplicadores (consumo ×, desgaste ×) ficam:
+  são aplicados ao que foi medido no treino (supõem treino a ×1). Voltas
+  ruins em sequência são incidente, não desgaste (`_voltas_atipicas`, acima
+  do melhor ritmo dos dois lados).
+- Replay: o jogo manda o pedal no fundo alternando 254/255 (ao vivo, 255
+  estável com o mesmo controle) — não é o controle; as barras do Painel
+  andam em passos de 1% (`gt7_monitor.pedal`).
 - Mapa da pista (`gt7/mapa.py`): acumula todas as sessões de cada pista em
   `dados/mapas/` (fora do git). O resumo de cada sessão não depende das
   outras; mudou o que entra nele, suba `mapa.VERSAO` (refaz ao abrir a
@@ -158,5 +171,6 @@ Para investigar: `GT7_LOG=DEBUG`; o log fica em `logs/`.
   combustível ao vivo e delta ao vivo, depois volta fantasma e MoTeC i2.
 - Pendências: mais casos fora da amostra (só um validado: treino 25/10 →
   corrida 26/10, +0,58%, em `test_sessoes_reais.py`). As 4 sessões de Spa de 04/11 estão gravadas como
-  "Spa 24h Layout" mas são do traçado normal — o piloto corrige o campo
-  Pista delas (o programa não muda nome gravado sozinho).
+  "Spa 24h Layout" mas são do traçado normal — o piloto corrige pelo botão
+  "Corrigir pista da sessão" (0.16.0; o programa não muda nome gravado
+  sozinho).

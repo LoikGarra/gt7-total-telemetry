@@ -1201,6 +1201,8 @@ def segmentar_stints(sessao: Session, queda_c: float = 12.0
             # algum número deste stint aparece de novo na sessão
             "repete": any(id(v) in repetidas for v in boas),
             "pneu": next((v.pneu for v in boas if v.pneu), ""),
+            # mapa de combustível marcado pelo piloto (None = não marcado)
+            "mapa": next((v.mapa for v in boas if getattr(v, "mapa", None)), None),
         })
     return stints
 
@@ -1382,6 +1384,7 @@ def identificar_composto(sessao: Session) -> List[Dict[str, Any]]:
         item = {
             "n": st["n"], "primeira": st["primeira"], "ultima": st["ultima"],
             "n_voltas": st["n_voltas"], "rotulado": st["pneu"],
+            "mapa": st.get("mapa"),
             "posicoes": st["posicoes"], "numeros": st["numeros"],
             "rotulo": rotulo_stint(st),
             "impressao": imp,

@@ -12,6 +12,132 @@ etiqueta `vX.Y.Z` com o resumo dela (`git tag -n9` lista todas).
 
 ---
 
+## 0.16.0 — 16/11/2026 — Estratégia por perguntas e mapa de combustível
+
+O piloto pediu: a aba Estratégia por perguntas (lista suspensa e caixas de
+marcar) para as regras da prova; pneus obrigatórios e permitidos por dureza;
+tirar o consumo digitado ("irrelevante, depende da tocada e do mapa de
+combustível") e, no lugar, marcar o mapa de combustível de cada sessão de
+treino para a conta usar; o motor mudado para isso e otimizado. Junto, as
+duas correções pequenas que estavam oferecidas (a barra do pedal no replay
+e corrigir a pista de uma sessão gravada). Cada parte numa cópia isolada do
+projeto, com teste que falha no código antigo, aplicada e com a bateria
+inteira nos dois Pythons antes da seguinte: 368 → 372 → 379 → 387 → 409 →
+423 testes.
+
+**Mapa de combustível** (`Lap.mapa`, coluna `volta.mapa` por `ALTER TABLE`
+ao gravar; `analysis.segmentar_stints` traz `mapa`). O pacote não diz o
+mapa: o piloto marca em "Pneus / stints..." — "Mapa de combustível da
+sessão" preenche todos os stints, e cada stint pode ter o seu. Sem marcar =
+mapa 1, o padrão do jogo, e a chave continua só o pneu: sessões, testes e
+preferências de antes dão a mesma conta. O CSV da sessão ganhou a coluna
+`mapa_combustivel`. Na estratégia, cada stint é **um pneu num mapa**
+(`chave_opcao`: "Racing Soft", "Racing Soft · mapa 3"); `modelos_das_sessoes`
+ajusta um modelo por pneu e mapa, e a conta escolhe o mapa de cada stint —
+um mapa mais econômico pode fazer o tanque durar e poupar uma parada (teste:
+30 voltas, macio a 86,0 s e 4,0 L no mapa 1, 86,5 s e 3,2 L no mapa 3;
+parada de 30 s → 30 voltas no mapa 3 sem parar; de 5 s → mapa 1 com uma
+parada). O efeito do mapa é **medido no treino** (`efeitos_dos_mapas`: um
+pneu treinado em dois mapas dá a diferença de ritmo, média das voltas de
+pneu que os dois treinos cobrem com o mesmo tanque, e a razão de consumo) e
+estendido aos pneus não treinados naquele mapa (`com_mapas_derivados`,
+opção marcada `derivado`, também para pneu digitado). A conta supõe que o
+mapa age igual em todo pneu e não sorteia a incerteza do efeito; quando a
+vencedora usa uma opção estimada, uma nota diz de onde ela veio. Treino
+todo num mapa só e prova com parada: nota sugere treinar outro mapa.
+
+**O consumo digitado saiu** (`Corrida.consumo_prova_l` e o consumo do pneu
+digitado). Consumo depende da tocada e do mapa: vem do treino de cada pneu
+em cada mapa, vezes o multiplicador. Pneu digitado usa o consumo do treino
+dos outros pneus no mapa 1. Treino num modo sem consumo continua avisado,
+agora mandando treinar com o consumo ligado. Preferência antiga com
+"consumo_prova" ou consumo de pneu digitado abre normalmente (ignorado).
+
+**Aba por perguntas** (`ui_report.PainelEstrategia`). A prova é por (Voltas
+abre "Quantas voltas", Tempo abre "Duração"); Tem parada obrigatória (abre
+"quantas"; marcar com 0 põe 1); Tem pneu obrigatório (abre "Quais", lista
+suspensa com caixas de marcar — `_Marcaveis`, um `ttk.Menubutton` com menu
+de `checkbutton` do `tema.menu`); Pneus permitidos (Todos / Só alguns, com a
+lista); Mapas de combustível que a conta pode usar (só aparece com mais de um
+mapa no treino); O evento fixa o combustível da largada? (Sim abre os
+litros); O treino teve os multiplicadores da prova? (Não abre Consumo × e
+Desgaste ×). O campo escondido não entra na conta mas fica guardado.
+Regulamento por **dureza** (`estrategia.dureza`, `cumpre`): "Médio" vira o
+pneu ("Racing Medium") quando só há um médio nas opções e vale em qualquer
+mapa; com dois médios (Racing e Sports), qualquer um atende. Os permitidos
+viram `compostos_disponiveis` (as opções); obrigatório fora dos permitidos dá
+erro dizendo isso. A coluna "Obrigatório" da tabela de pneus saiu (virou
+pergunta). Preferência de antes das perguntas: as respostas saem do que
+estava preenchido (paradas > 0, combustível digitado, multiplicador ≠ 1,
+pneu marcado obrigatório). Valor que só vale com a pergunta respondida
+responde a pergunta (digitar 2 paradas marca "Tem parada obrigatória").
+Inventário da interface regravado: os rótulos antigos viraram as perguntas,
+saíram a caixa "Obrigatório" por pneu e o "Consumo na prova"; entraram as
+perguntas, as listas, os campos de mapa do diálogo de stints e o botão
+"Corrigir pista da sessão". Na tabela das finalistas, numa estratégia que
+usa outro mapa, o stint do mapa 1 também diz o mapa, como no título.
+
+**Motor mais rápido, resultado idêntico.** Com mapas, as opções por stint se
+multiplicam (pneu × mapa) e a busca por conjuntos cresce junto; o tempo ia
+quase todo para o Monte Carlo e para a programação dinâmica. Três mudanças
+sem mudar conta nenhuma:
+- `_divisoes_com_prefixos`: conjuntos vizinhos (ordem alfabética) começam
+  pelos mesmos stints, e as camadas desses prefixos eram refeitas a cada
+  conjunto; agora ficam guardadas (com todo estado alcançável até
+  `total_max`, para valer a qualquer continuação — um estado que não
+  completa não alcança um que completa, então as listas saem iguais) e o
+  último stint só fecha a conta. A prova por tempo reaproveita tabelas e
+  camadas entre os números de voltas (`enumerar(_cache=...)`), e
+  `_Tabelas` só soma as voltas que a busca pede;
+- `_Plano`: o que não muda entre sorteios (combustível a bordo em cada volta,
+  linha de projeto, borda da extrapolação, queda, custo de cada parada) é
+  montado uma vez por estratégia, e o fator de Cholesky uma vez por pneu
+  (`_fator_sorteio`); as contas são as de `_prever_com`, na mesma ordem.
+
+Medido nos 6 cenários do banco de prova (mesma semente, resultado igual até
+o último dígito em todos, finalistas e médias): fotos 1,44 → 0,59 s; 60
+voltas 3,16 → 1,35 s; 60 voltas com combustível inicial 3,64 → 1,66 s;
+obrigatórios 2,65 → 1,03 s; 60 min 2,99 → 1,32 s; 90 min 5,96 → 1,90 s (a
+busca dele 2,61 → 0,43 s). Com 6 opções (3 pneus × 2 mapas), prova de 90
+min: a busca leva 2,0 s, contra 11,0 s sem guardar os prefixos (medido com a
+bateria rodando ao lado). A bateria inteira caiu de ~140 s para ~105 s.
+
+**Sorteio que dependia da abertura** (`_na_ordem`). Os coeficientes de cada
+pneu eram sorteados na ordem de um `set` de nomes, e o Python embaralha o
+hash de texto a cada processo: a mesma conta com a mesma semente dava
+3994,121 s numa abertura e 3994,136 noutra. Agora é a ordem dos stints. Os
+números do Monte Carlo com mais de um pneu mudam um pouco em relação a antes
+(dentro do ruído do sorteio); os testes de resposta conhecida continuam
+passando.
+
+**Corrigir pista da sessão** (botão ao lado de "Nova pista..."). O programa
+não troca sozinho o nome gravado, e não havia como o piloto corrigir (as 4
+sessões de Spa de 04/11 gravadas como "Spa 24h Layout"): mudar o campo com a
+sessão aberta não gravava nada. Agora grava a pista do campo no arquivo
+(`atualizar_metadados`, que passou a dizer se gravou), tira a sessão do mapa
+da pista antiga e a soma ao da nova; a confirmação diz o que a posição do
+carro indica. O teste achou um defeito antigo: arquivo que nem abria fazia
+`atualizar_metadados` estourar em vez de registrar a falha.
+
+**Barra do pedal no replay** (`gt7_monitor.pedal`). No replay o GT7 manda o
+pedal no fundo alternando 254 e 255 (99,6 e 100%) a cada pacote — no replay
+de Sugo de 12/11, meio a meio, trocando em 80% das amostras seguidas,
+acelerador e freio; ao vivo, com o mesmo controle (confirmado pelo piloto),
+255 estável em mais de 150 mil amostras. Não é o controle. O número
+arredondava para "100%" e a barra, com o valor exato, tremia ~4 px. A barra
+anda agora em passos de 1%, iguais ao número. As contas já tratavam > 98%
+como pé no fundo.
+
+**Testes novos:** `test_painel.py` (4), `test_corrigir_pista.py` (7),
+`test_motor_estrategia.py` (8: busca e simulação iguais às de antes, cache da
+prova por tempo, sorteio igual com hash diferente, velocidade),
+`test_mapa_combustivel.py` (22: gravação e migração, CSV, modelos por mapa,
+efeito medido e estimados, conta escolhendo o mapa, regras por dureza,
+diálogo de stints com Tk), `test_perguntas_estrategia.py` (14: cada
+pergunta abre o campo dela, listas com caixas, preferências novas e
+antigas, conta com as perguntas). Os testes do consumo digitado viraram
+testes de que ele saiu.
+
 ## 0.15.0 — 09/11/2026 — Correções da revisão geral
 
 A revisão geral de 09/11/2026 rodou o programa inteiro contra as 36 sessões

@@ -1038,27 +1038,20 @@ class ConsumoNaProva(unittest.TestCase):
         self.assertFalse(any("correlação 0.000" in a for a in res["avisos"]))
         self.assertEqual(res["melhor"]["paradas"], 0)     # tanque infinito
 
-    def test_consumo_da_prova_vale_no_lugar_do_medido(self):
-        m = self._sem_consumo()
-        c = est.Corrida(30, perda_pit_s=30.0, consumo_prova_l=6.0, mult_consumo=3.0)
-        self.assertEqual(est._tetos_por_composto(c, m, [MACIO], 30)[MACIO], 16)
-        res = est.avaliar(c, m, n_mc=100)
-        self.assertGreaterEqual(res["melhor"]["paradas"], 1)
-        self.assertTrue(all(n <= 16 for _c, n in res["melhor"]["stints"]))
-        self.assertFalse(any("não baixou" in a for a in res["avisos"]))
-        self.assertTrue(any("vale o consumo informado da prova" in n_
-                            for n_ in res["notas"]))
-        self.assertIn("consumo 6 L/volta", c.resumo())
+    def test_aviso_manda_treinar_com_consumo(self):
+        # 0.16.0: o "consumo na prova" digitado saiu — o consumo depende da
+        # tocada e do mapa de combustível, então vem do treino
+        res = est.avaliar(est.Corrida(30, perda_pit_s=30.0), self._sem_consumo(),
+                          n_mc=50)
+        self.assertTrue(any("treine com o consumo ligado" in a
+                            for a in res["avisos"]), res["avisos"])
 
-    def test_consumo_da_prova_tambem_vale_para_o_treino_com_consumo(self):
+    def test_consumo_digitado_nao_existe_mais(self):
         m = _modelos_das_fotos()                       # macio 3,2 L, médio 2,4 L
-        c = _corrida_das_fotos(consumo_prova_l=10.0)
+        c = _corrida_das_fotos(consumo_prova_l=10.0)   # ignorado
+        self.assertFalse(hasattr(c, "consumo_prova_l"))
         tetos = est._tetos_por_composto(c, m, list(m), 27)
-        self.assertEqual(tetos[MEDIO], 10)             # 100 L / 10 L
-        sem = est.tempo_determinista({"stints": [(MACIO, 13), (MACIO, 14)]},
-                                     _corrida_das_fotos(), m)["tempo_s"]
-        com = est.tempo_determinista({"stints": [(MACIO, 13), (MACIO, 14)]}, c, m)["tempo_s"]
-        self.assertAlmostEqual(sem, com, places=6)    # pneu e tanque juntos: só limita
+        self.assertEqual(tetos[MEDIO], 27)             # 100 L / 2,4 L: a prova toda
 
 
 class AvisoECancelamento(unittest.TestCase):

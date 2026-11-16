@@ -98,8 +98,9 @@ class PainelDaEstrategia(unittest.TestCase):
 
     def test_pneus_obrigatorios(self):
         self._preencher_como_nas_fotos()
-        self.p._pneus[MACIO]["obrig"].set(True)
-        self.p._pneus[MEDIO]["obrig"].set(True)
+        # 0.16.0: pergunta da prova, por dureza ("Médio", "Macio")
+        self.p.var_tem_obrig.set(True)
+        self.p.sel_obrig.marcar(["Macio", "Médio"])
         self.assertEqual(self.p.montar_corrida().compostos_obrigatorios,
                          sorted([MACIO, MEDIO]))
 
@@ -147,7 +148,8 @@ class PainelDaEstrategia(unittest.TestCase):
             a.var_voltas.set("27")
             a.var_parada.set("33,4")
             a._pneus[MACIO]["vida"].set("14")
-            a._pneus[MACIO]["obrig"].set(True)
+            a.var_tem_obrig.set(True)
+            a.sel_obrig.marcar(["Macio"])
             a._novo_extra("pelotão", "0,4", "0,1", "volta")
             a.calcular_agora()
         finally:
@@ -159,7 +161,9 @@ class PainelDaEstrategia(unittest.TestCase):
             b.mostrar(_sessao(MACIO, FOTO_MACIO, pista="Road Atlanta"))
             self.assertEqual(b.var_parada.get(), "33,4")
             self.assertEqual(b._pneus[MACIO]["vida"].get(), "14")
-            self.assertTrue(b._pneus[MACIO]["obrig"].get())
+            self.assertTrue(b.var_tem_obrig.get())
+            self.assertEqual(b.sel_obrig.marcadas(), ["Macio"])
+            self.assertEqual(b.montar_corrida().compostos_obrigatorios, [MACIO])
             c = b.montar_corrida()
             self.assertAlmostEqual(c.perda_pit_s, 33.4)
             self.assertEqual(c.extras[0]["modo"], "volta")
@@ -303,6 +307,11 @@ class PainelDaEstrategia(unittest.TestCase):
                          "12 %s → 15 %s" % (MACIO, MEDIO))
         self.assertEqual(d({"stints": [(MACIO, 1), (MEDIO, 2), (MACIO, 3)]}),
                          "1 %s → 2 %s → 3 %s" % (MACIO, MEDIO, MACIO))
+        # 0.16.0: com outro mapa na estratégia, o mapa 1 também aparece,
+        # como no título do resultado
+        self.assertEqual(d({"stints": [(MEDIO, 1), (MACIO + " · mapa 3", 14),
+                                       (MACIO + " · mapa 3", 15)]}),
+                         "1 %s · mapa 1 → 14 → 15 %s · mapa 3" % (MEDIO, MACIO))
 
     def test_preferencia_antiga_com_maximo_e_ignorada(self):
         p = self._painel_com_memoria({"Road Atlanta": {"paradas_max": "1",
@@ -364,20 +373,23 @@ class PainelDaEstrategia(unittest.TestCase):
             with self.assertRaises(ValueError):
                 t(ruim, "Tempo de volta de X")
 
-    def _digitar(self, p, pneu, tempo, consumo=""):
-        p._novo_manual(pneu, tempo, consumo)
+    def _digitar(self, p, pneu, tempo):
+        p._novo_manual(pneu, tempo)
         p._manuais_editados()
 
     def test_pneu_digitado_entra_na_tabela_e_na_corrida(self):
         p = self.p
-        self._digitar(p, MEDIO, "1:28.528", "2,4")
+        self._digitar(p, MEDIO, "1:28.528")
         self.assertTrue(p._modelos[MEDIO]["manual"])
         self.assertAlmostEqual(p._modelos[MEDIO]["media_s"], 88.528)
-        self.assertAlmostEqual(p._modelos[MEDIO]["consumo_l_volta"], 2.4)
+        # o consumo não se digita mais (0.16.0): é o do treino do macio
+        self.assertAlmostEqual(p._modelos[MEDIO]["consumo_l_volta"],
+                               p._modelos[MACIO]["consumo_l_volta"])
         self.assertIn(MEDIO, p._pneus)                 # vida, queda, obrigatório
         # a oscilação volta a volta vem do treino do macio
         self.assertAlmostEqual(p._modelos[MEDIO]["sigma"], p._modelos[MACIO]["sigma"])
-        p._pneus[MEDIO]["obrig"].set(True)
+        p.var_tem_obrig.set(True)
+        p.sel_obrig.marcar(["Médio"])
         c = p.montar_corrida()
         self.assertEqual(c.compostos_disponiveis, sorted([MACIO, MEDIO]))
         self.assertEqual(c.compostos_obrigatorios, [MEDIO])
@@ -395,7 +407,7 @@ class PainelDaEstrategia(unittest.TestCase):
         p._pneus[MACIO]["vida"].set("14")
         p._pneus[MACIO]["queda_volta"].set("10")
         p._pneus[MACIO]["queda_s"].set("0,3")
-        self._digitar(p, MEDIO, "1:28.5284", "2,4")
+        self._digitar(p, MEDIO, "1:28.5284")
         res = p.calcular_agora()
         self.assertEqual(sorted(n for _c, n in res["melhor"]["stints"]), [13, 14])
         medio = next(e for e in res["finalistas"] if e["stints"] == [(MEDIO, 27)])
@@ -436,15 +448,14 @@ class PainelDaEstrategia(unittest.TestCase):
         a = self._painel_com_memoria(memoria)
         try:
             a.mostrar(self.macio)
-            self._digitar(a, MEDIO, "1:28.5", "2,4")
+            self._digitar(a, MEDIO, "1:28.5")
             a.var_comb_ini.set("40")
             a.calcular_agora()
         finally:
             a.destroy()
         guardado = memoria["Road Atlanta"]
         self.assertEqual(guardado["combustivel_inicial"], "40")
-        self.assertEqual(guardado["manuais"],
-                         [{"pneu": MEDIO, "tempo": "1:28.5", "consumo": "2,4"}])
+        self.assertEqual(guardado["manuais"], [{"pneu": MEDIO, "tempo": "1:28.5"}])
         b = self._painel_com_memoria(memoria)
         try:
             b.mostrar(_sessao(MACIO, FOTO_MACIO, pista="Road Atlanta"))
@@ -460,8 +471,8 @@ class PainelDaEstrategia(unittest.TestCase):
         try:
             p.mostrar(None)
             self.assertEqual(p._modelos, {})
-            self._digitar(p, MACIO, "1:26.6", "3,2")
-            self._digitar(p, MEDIO, "1:28.5", "2,4")
+            self._digitar(p, MACIO, "1:26.6")
+            self._digitar(p, MEDIO, "1:28.5")
             p.var_voltas.set("27")
             p._pneus[MACIO]["vida"].set("14")
             res = p.calcular_agora()
@@ -475,17 +486,19 @@ class PainelDaEstrategia(unittest.TestCase):
             self.assertEqual(set(q._modelos), {MACIO, MEDIO})
         finally:
             q.destroy()
-    def test_consumo_na_prova_vira_a_corrida(self):
+    def test_consumo_nao_se_digita(self):
+        # 0.16.0: o consumo depende da tocada e do mapa de combustível, então
+        # vem do treino; o "consumo na prova" e o consumo do pneu digitado
+        # saíram. Preferência antiga com eles abre normalmente.
         p = self.p
-        self.assertIsNone(p.montar_corrida().consumo_prova_l)        # vazio
-        p.var_cons_prova.set("6,5")
-        self.assertAlmostEqual(p.montar_corrida().consumo_prova_l, 6.5)
-        p.var_cons_prova.set("-1")
-        with self.assertRaises(ValueError) as ctx:
-            p.montar_corrida()
-        self.assertIn("Consumo na prova", str(ctx.exception))
-        p.var_cons_prova.set("6,5")
-        self.assertEqual(p.estado()["consumo_prova"], "6,5")
+        self.assertFalse(hasattr(p, "var_cons_prova"))
+        self.assertNotIn("consumo_prova", p.estado())
+        p._aplicar_estado({"consumo_prova": "6,5", "voltas": "27",
+                           "manuais": [{"pneu": MEDIO, "tempo": "1:28.5",
+                                        "consumo": "2,4"}]})
+        self.assertEqual(p.var_voltas.get(), "27")
+        self.assertEqual(p.estado()["manuais"], [{"pneu": MEDIO, "tempo": "1:28.5"}])
+        self.assertFalse(hasattr(p.montar_corrida(), "consumo_prova_l"))
 
 
     def test_parada_zero_e_recusada(self):

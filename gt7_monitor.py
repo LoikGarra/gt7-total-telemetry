@@ -51,6 +51,7 @@ _reg = log.obter("monitor")
 
 # compostos de pneu do GT7 (o protocolo não informa: é você quem escolhe)
 PNEUS = ses.PNEUS
+MAPAS_COMBUSTIVEL = ses.MAPAS_COMBUSTIVEL
 
 # --------------------------------------------------------------------------
 # aparencia: cores e fontes vêm do tema (gt7/tema.py); os nomes curtos de
@@ -197,6 +198,18 @@ class Bar(tk.Canvas):
             self._color = color
             self.itemconfigure(self._rect, fill=color)
         self.itemconfigure(self._text, text=texto)
+
+
+def pedal(barra: "Bar", pct: float) -> None:
+    """Pedal no Painel: a barra anda em passos de 1%, iguais ao número.
+
+    No replay o GT7 manda o pedal no fundo alternando 254 e 255 (99,6 e
+    100%) a cada pacote; ao vivo é 255 estável, com o mesmo controle. O
+    número arredondava os dois para "100%", mas a barra usava o valor exato
+    e tremia ~4 px (medido em 13/11/2026). Com o valor arredondado, barra e
+    número nunca discordam."""
+    texto = "%.0f" % pct
+    barra.set(float(texto), texto + "%")
 
 
 class RpmBar(tk.Canvas):
@@ -665,7 +678,11 @@ class App(tk.Tk):
         # pista que não está na lista (lançada depois da base): ganha nome e
         # traçado, e passa a ser reconhecida pela posição
         ttk.Button(topo, text="Nova pista...", command=self._abrir_pistas_novas
-                   ).grid(row=0, column=2, padx=(0, 14), sticky="w")
+                   ).grid(row=0, column=2, padx=(0, 6), sticky="w")
+        # sessão gravada com a pista errada: grava a do campo nela (0.16.0)
+        ttk.Button(topo, text="Corrigir pista da sessão",
+                   command=self._corrigir_pista
+                   ).grid(row=0, column=3, padx=(0, 14), sticky="w")
         # O pneu saiu daqui: uma sessão tem vários stints e cada um pode ter
         # composto diferente. Agora é rótulo por volta, no menu de botão
         # direito da lista de voltas.
@@ -1320,6 +1337,88 @@ class App(tk.Tk):
         tracks.registrar(informada, comp, curvas, pontos)
         return True
 
+    def _corrigir_pista(self) -> bool:
+        """Grava a pista do campo na sessão gravada que está aberta (0.16.0).
+
+        O programa não troca sozinho o nome gravado numa sessão: as 4 de Spa
+        de 04/11/2026 ficaram como "Spa 24h Layout" sendo do traçado normal,
+        e não havia como corrigi-las. Aqui o piloto escolhe o nome certo no
+        campo Pista e confirma; a sessão sai do mapa da pista antiga e entra
+        no da nova. O nome do arquivo não muda (só o que está dentro dele).
+        True se gravou."""
+        titulo = "Corrigir pista da sessão"
+        s = self.sessao
+        if s is None or not getattr(s, "caminho", None) or (
+                self.recorder is not None and self.recorder.ativo):
+            messagebox.showinfo(titulo, "Abra a sessão gravada que está com a "
+                                "pista errada (\"Abrir sessão salva...\"), "
+                                "escolha no campo Pista o nome certo e clique "
+                                "aqui de novo.")
+            return False
+        nome = self.var_pista.get().strip()
+        antigo = (s.pista or "").strip()
+        if not nome:
+            messagebox.showinfo(titulo, "Escolha no campo Pista o nome certo "
+                                "desta sessão.")
+            return False
+        if tracks.normalizar_nome(nome) == tracks.normalizar_nome(antigo):
+            messagebox.showinfo(titulo, "A sessão já está gravada como \"%s\". "
+                                "Escolha no campo Pista o nome certo e clique "
+                                "aqui de novo." % antigo)
+            return False
+        da_lista = {tracks.normalizar_nome(n): n for n in tracks.nomes()}
+        if tracks.normalizar_nome(nome) not in da_lista:
+            messagebox.showwarning(titulo, "\"%s\" não está na lista de pistas. "
+                                   "Se for uma pista nova, use \"Nova "
+                                   "pista...\" com esta sessão aberta." % nome)
+            return False
+        nome = da_lista[tracks.normalizar_nome(nome)]
+        # o que a posição do carro diz, para o piloto decidir sabendo
+        confere = ""
+        try:
+            inteiras = _voltas_inteiras(s)
+            cand = (tracks.identificar_por_posicao(
+                [an.tracado(v, passo=2) for v in inteiras]) if inteiras else [])
+            if cand and cand[0].get("aceito"):
+                achada = cand[0].get("nome_catalogo") or cand[0]["nome"]
+                if tracks.normalizar_nome(achada) == tracks.normalizar_nome(nome):
+                    confere = "\n\nA posição do carro confirma: é %s." % nome
+                else:
+                    confere = ("\n\nAtenção: pela posição do carro, as voltas "
+                               "são de \"%s\" (%s)." % (achada, cand[0]["motivo"]))
+        except Exception:
+            _reg.exception("falha ao conferir a pista pela posição")
+        if not messagebox.askyesno(
+                titulo,
+                "Trocar a pista desta sessão de \"%s\" para \"%s\"?\n\n"
+                "Grava no arquivo da sessão, que sai do mapa de \"%s\" e entra "
+                "no de \"%s\". O nome do arquivo continua o mesmo.%s"
+                % (antigo or "(sem pista)", nome, antigo or "(sem pista)", nome,
+                   confere)):
+            return False
+        if not ses.atualizar_metadados(s.caminho, pista=nome):
+            messagebox.showerror(titulo, "Não consegui gravar a pista no arquivo "
+                                 "da sessão (veja o log).")
+            return False
+        _reg.info("pista da sessao %s corrigida: %r -> %r",
+                  os.path.basename(s.caminho), antigo, nome)
+        s.pista = nome
+        self.var_pista.set(nome)
+        if antigo and mapa.existe(antigo):
+            chave = mapa.chave_sessao(s)
+
+            def tirar():
+                try:
+                    mapa.remover_sessao(antigo, chave)
+                except Exception:
+                    _reg.exception("falha ao tirar %s do mapa de %s", chave, antigo)
+
+            threading.Thread(target=tirar, daemon=True).start()
+        self._aprender_pista(s)
+        self.lbl_status.configure(text="Sessão corrigida: agora é de %s." % nome)
+        self._atualizar_paineis()
+        return True
+
     def _guardar_tracado(self, sessao, nome: str) -> bool:
         """Guarda `nome` como pista nova, com o traçado da volta inteira mais
         típica da sessão (sem volta inteira, só o nome)."""
@@ -1786,7 +1885,7 @@ class App(tk.Tk):
         jan.title("Pneus por stint — %s" % (self.sessao.pista
                                             or self.sessao.pista_auto or "sessão"))
         jan.configure(bg=BG)
-        jan.geometry("880x%d" % min(700, 190 + 92 * len(itens)))
+        jan.geometry("880x%d" % min(760, 250 + 118 * len(itens)))
 
         cab = "%s · %s" % (self.sessao.car_name or "carro não identificado",
                            self.sessao.pista or self.sessao.pista_auto
@@ -1795,11 +1894,28 @@ class App(tk.Tk):
             anchor="w", padx=14, pady=(12, 2))
         ttk.Label(jan, foreground=MUTED, wraplength=840, justify="left",
                   text="Stints achados pela queda de temperatura dos pneus e "
-                       "pelas paradas de box. Rotule o composto de cada um: o "
-                       "programa guarda quanto G lateral este carro sustenta "
-                       "nesta pista com aquele pneu e usa isso nas próximas "
-                       "sessões."
-                  ).pack(anchor="w", padx=14, pady=(0, 10))
+                       "pelas paradas de box. Rotule o composto e o mapa de "
+                       "combustível de cada um: o programa guarda quanto G "
+                       "lateral este carro sustenta nesta pista com aquele pneu "
+                       "e usa isso nas próximas sessões; a estratégia usa o "
+                       "pneu e o mapa de cada stint."
+                  ).pack(anchor="w", padx=14, pady=(0, 6))
+
+        # O pacote não diz o mapa de combustível: o piloto marca o que usou.
+        # Um só para a sessão inteira (o caso comum) preenche todos os
+        # stints; cada stint ainda pode ter o seu (0.16.0).
+        linha_mapa = ttk.Frame(jan)
+        linha_mapa.pack(fill="x", padx=14, pady=(0, 8))
+        ttk.Label(linha_mapa, text="Mapa de combustível da sessão:").pack(side="left")
+        marcados = {it.get("mapa") for it in itens if it.get("mapa")}
+        var_sessao = tk.StringVar(value=str(marcados.pop()) if len(marcados) == 1
+                                  else "")
+        cb_sessao = ttk.Combobox(linha_mapa, textvariable=var_sessao, width=4,
+                                 values=MAPAS_COMBUSTIVEL, state="readonly")
+        cb_sessao.pack(side="left", padx=(6, 8))
+        ttk.Label(linha_mapa, foreground=MUTED, wraplength=640, justify="left",
+                  text="preenche todos os stints. Sem marcar, a estratégia "
+                       "considera o mapa 1, o padrão do jogo.").pack(side="left")
 
         vars_ = []
         for it in itens:
@@ -1833,7 +1949,19 @@ class App(tk.Tk):
             if it["rotulado"]:
                 ttk.Label(quadro, text="já rotulado", foreground=GREEN).grid(
                     row=2, column=2, sticky="w", padx=8)
-            vars_.append((it, var))
+            ttk.Label(quadro, text="Mapa de combustível:").grid(
+                row=3, column=0, sticky="w", padx=8, pady=(0, 8))
+            var_mapa = tk.StringVar(value=str(it["mapa"]) if it.get("mapa") else "")
+            ttk.Combobox(quadro, textvariable=var_mapa, width=4,
+                         values=MAPAS_COMBUSTIVEL, state="readonly").grid(
+                row=3, column=1, sticky="w", pady=(0, 8))
+            vars_.append((it, var, var_mapa))
+
+        def mapa_da_sessao(_e=None):
+            for _it, _var, var_mapa in vars_:
+                var_mapa.set(var_sessao.get())
+
+        cb_sessao.bind("<<ComboboxSelected>>", mapa_da_sessao)
 
         rodape = ttk.Frame(jan)
         rodape.pack(fill="x", padx=14, pady=(8, 12))
@@ -1843,13 +1971,15 @@ class App(tk.Tk):
 
         def aplicar():
             n_rot = 0
-            for it, var in vars_:
+            for it, var, var_mapa in vars_:
                 composto = var.get().strip()
+                mapa_st = int(var_mapa.get()) if var_mapa.get().strip() else None
                 # por posição, não por intervalo de número: o `lap_count`
                 # reinicia e o mesmo número aparece em stints diferentes
                 for pos in it.get("posicoes", []):
                     if 0 <= pos < len(self.sessao.voltas):
                         self.sessao.voltas[pos].pneu = composto
+                        self.sessao.voltas[pos].mapa = mapa_st
                 if composto:
                     n_rot += 1
             self._salvar_inclusao()
@@ -2306,9 +2436,9 @@ class App(tk.Tk):
              "-" if d["suggested_gear"] in (0, 15) else d["suggested_gear"],
              d["calc_max_speed"]))
 
-        self.bar_thr.set(d["throttle_pct"], "%.0f%%" % d["throttle_pct"])
-        self.bar_brk.set(d["brake_pct"], "%.0f%%" % d["brake_pct"])
-        self.bar_clu.set(d["clutch"] * 100, "%.0f%%" % (d["clutch"] * 100))
+        pedal(self.bar_thr, d["throttle_pct"])
+        pedal(self.bar_brk, d["brake_pct"])
+        pedal(self.bar_clu, d["clutch"] * 100)
 
         r = self.race_labels
         t(r["lap"], "%d / %s" % (d["lap_count"],
